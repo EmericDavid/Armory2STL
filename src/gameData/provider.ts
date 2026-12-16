@@ -7,19 +7,20 @@ import type { Character } from '../core/design';
  *
  * Later tickets add the listing and search methods (races, Transmog, Mounts,
  * Props), the Mount and Prop loaders, and the preview textures and alpha masks
- * a loaded model also carries.
+ * a Game Model also carries.
  */
 export interface GameDataProvider {
-  /** Assemble a Character into one skinned model, at bind pose. */
-  assembleCharacter(character: Character): Promise<LoadedModel>;
+  /** Assemble a Character into one skinned Game Model, at bind pose. */
+  assembleCharacter(character: Character): Promise<GameModel>;
 }
 
 /**
- * A model as the game describes it: game units (yards), Z up, like M2 files.
- * Particle and ribbon effects are never part of it.
+ * A Game Model: a Character, Mount or Prop as the game describes it, in game
+ * units (yards), Z up, like M2 files. Particle and ribbon effects are never
+ * part of it.
  */
-export interface LoadedModel {
-  meshes: ModelMesh[];
+export interface GameModel {
+  meshes: GameModelMesh[];
   skeleton: Bone[];
   animations: AnimationClip[];
   attachments: Attachment[];
@@ -29,7 +30,7 @@ export interface LoadedModel {
  * A triangle mesh. Game meshes are not guaranteed to be closed: the pipeline
  * must not rely on it.
  */
-export interface ModelMesh {
+export interface GameModelMesh {
   /** x, y, z per vertex, in yards. */
   positions: Float32Array;
   /** Three vertex indices per triangle, counter-clockwise seen from outside. */

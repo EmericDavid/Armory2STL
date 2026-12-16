@@ -1,7 +1,7 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { HUMAN_MALE_HEIGHT_YARDS } from '../core/printScale';
 import { loadManifold, positionsOf } from '../geometry/manifold';
-import type { Attachment, Bone, GameDataProvider, LoadedModel, ModelMesh, Vec3 } from './provider';
+import type { Attachment, Bone, GameDataProvider, GameModel, GameModelMesh, Vec3 } from './provider';
 
 /**
  * A game data provider that returns synthetic shapes instead of game files.
@@ -41,7 +41,7 @@ const ATTACHMENTS: Attachment[] = [
   { id: 11, bone: bone('Head'), position: [0, 0, 0.3] }, // Head (helm)
 ];
 
-function buildHumanoid(wasm: ManifoldToplevel): LoadedModel {
+function buildHumanoid(wasm: ManifoldToplevel): GameModel {
   const { Manifold } = wasm;
 
   /** Moves a fresh shape into place and frees the original. */
@@ -76,7 +76,7 @@ function buildHumanoid(wasm: ManifoldToplevel): LoadedModel {
   ];
 
   const meshes = parts.map(([part, boneName]) => {
-    const mesh = toModelMesh(part, bone(boneName));
+    const mesh = toGameModelMesh(part, bone(boneName));
     part.delete();
     return mesh;
   });
@@ -93,7 +93,7 @@ function buildHumanoid(wasm: ManifoldToplevel): LoadedModel {
   };
 }
 
-function toModelMesh(part: Manifold, boneIndex: number): ModelMesh {
+function toGameModelMesh(part: Manifold, boneIndex: number): GameModelMesh {
   const mesh = part.getMesh();
   const positions = positionsOf(mesh);
   const vertexCount = positions.length / 3;

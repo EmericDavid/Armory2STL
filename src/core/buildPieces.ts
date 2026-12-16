@@ -3,7 +3,7 @@ import type { Design } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { loadManifold, positionsOf } from '../geometry/manifold';
 import type { PrintPieces, Solid } from '../geometry/solid';
-import type { GameDataProvider, ModelMesh } from '../gameData/provider';
+import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
 
 /**
  * The fixed Base of this first version: a round, beveled disc, in mm.
@@ -18,8 +18,8 @@ const BASE = { diameter: 32, height: 4, bevel: 1, segments: 96 };
  */
 export async function buildPieces(design: Design, gameData: GameDataProvider): Promise<PrintPieces> {
   const wasm = await loadManifold();
-  const character = await gameData.assembleCharacter(design.character);
-  const figure = fuseFigure(wasm, character.meshes, DEFAULT_PRINT_SCALE);
+  const gameModel = await gameData.assembleCharacter(design.character);
+  const figure = fuseFigure(wasm, gameModel.meshes, DEFAULT_PRINT_SCALE);
   let standing: Manifold;
   try {
     standing = figure.translate(0, 0, BASE.height - figure.boundingBox().min[2]);
@@ -38,7 +38,7 @@ export async function buildPieces(design: Design, gameData: GameDataProvider): P
  * provider's. Real game parts are open and overlapping, so ticket 02 replaces
  * it with the voxel remesh of ADR-0004.
  */
-function fuseFigure(wasm: ManifoldToplevel, meshes: ModelMesh[], printScale: number): Manifold {
+function fuseFigure(wasm: ManifoldToplevel, meshes: GameModelMesh[], printScale: number): Manifold {
   const { Manifold, Mesh } = wasm;
   const parts: Manifold[] = [];
   try {
