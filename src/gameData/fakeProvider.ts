@@ -1,0 +1,107 @@
+import type { Manifold, ManifoldToplevel } from 'manifold-3d';
+import { HUMAN_MALE_HEIGHT_YARDS } from '../core/printScale';
+import { loadManifold, positionsOf } from '../geometry/manifold';
+import type { Attachment, Bone, GameDataProvider, LoadedModel, ModelMesh, Vec3 } from './provider';
+
+/**
+ * A game data provider that returns synthetic shapes instead of game files.
+ *
+ * Every Character comes out as the same capsule-and-box humanoid, as tall as a
+ * human male, feet on z = 0, facing -Y. Each body part is its own closed mesh,
+ * rigidly bound to one bone. No Blizzard file is involved.
+ */
+export function createFakeGameDataProvider(): GameDataProvider {
+  return {
+    async assembleCharacter() {
+      return buildHumanoid(await loadManifold());
+    },
+  };
+}
+
+const SKELETON: Bone[] = [
+  { name: 'Root', parent: -1, pivot: [0, 0, 0] },
+  { name: 'Waist', parent: 0, pivot: [0, 0, 1.0] },
+  { name: 'Spine', parent: 1, pivot: [0, 0, 1.3] },
+  { name: 'Head', parent: 2, pivot: [0, 0, 1.72] },
+  { name: 'ArmL', parent: 2, pivot: [0.3, 0, 1.55] },
+  { name: 'ArmR', parent: 2, pivot: [-0.3, 0, 1.55] },
+  { name: 'LegL', parent: 1, pivot: [0.12, 0, 0.95] },
+  { name: 'LegR', parent: 1, pivot: [-0.12, 0, 0.95] },
+];
+
+function bone(name: string): number {
+  const index = SKELETON.findIndex((b) => b.name === name);
+  if (index < 0) throw new Error(`The fake skeleton has no bone named ${name}`);
+  return index;
+}
+
+const ATTACHMENTS: Attachment[] = [
+  { id: 1, bone: bone('ArmR'), position: [-0.06, 0, -0.6] }, // HandRight
+  { id: 2, bone: bone('ArmL'), position: [0.06, 0, -0.6] }, // HandLeft
+  { id: 11, bone: bone('Head'), position: [0, 0, 0.3] }, // Head (helm)
+];
+
+function buildHumanoid(wasm: ManifoldToplevel): LoadedModel {
+  const { Manifold } = wasm;
+
+  /** Moves a fresh shape into place and frees the original. */
+  const placed = (shape: Manifold, offset: Vec3): Manifold => {
+    const moved = shape.translate(offset);
+    shape.delete();
+    return moved;
+  };
+  const capsule = (from: Vec3, to: Vec3, radius: number): Manifold => {
+    const a = placed(Manifold.sphere(radius, 24), from);
+    const b = placed(Manifold.sphere(radius, 24), to);
+    const hull = Manifold.hull([a, b]);
+    a.delete();
+    b.delete();
+    return hull;
+  };
+  const box = (min: Vec3, max: Vec3): Manifold =>
+    placed(Manifold.cube([max[0] - min[0], max[1] - min[1], max[2] - min[2]]), min);
+
+  const headTop = HUMAN_MALE_HEIGHT_YARDS;
+  const parts: Array<[Manifold, string]> = [
+    [box([0.05, -0.2, 0], [0.19, 0.1, 0.08]), 'LegL'], // left foot
+    [box([-0.19, -0.2, 0], [-0.05, 0.1, 0.08]), 'LegR'], // right foot
+    [capsule([0.12, 0, 0.12], [0.12, 0, 0.92], 0.09), 'LegL'],
+    [capsule([-0.12, 0, 0.12], [-0.12, 0, 0.92], 0.09), 'LegR'],
+    [box([-0.21, -0.12, 0.9], [0.21, 0.12, 1.1]), 'Waist'], // pelvis
+    [box([-0.25, -0.14, 1.05], [0.25, 0.14, 1.6]), 'Spine'], // torso
+    [capsule([0, 0, 1.55], [0, 0, 1.75], 0.06), 'Head'], // neck
+    [capsule([0, 0, 1.8], [0, 0, headTop - 0.15], 0.15), 'Head'],
+    [capsule([0.3, 0, 1.55], [0.36, 0, 0.98], 0.07), 'ArmL'],
+    [capsule([-0.3, 0, 1.55], [-0.36, 0, 0.98], 0.07), 'ArmR'],
+  ];
+
+  const meshes = parts.map(([part, boneName]) => {
+    const mesh = toModelMesh(part, bone(boneName));
+    part.delete();
+    return mesh;
+  });
+
+  return {
+    meshes,
+    skeleton: SKELETON,
+    animations: [
+      { id: 0, name: 'Stand', durationMs: 2000 },
+      { id: 4, name: 'Walk', durationMs: 1000 },
+      { id: 91, name: 'Mount', durationMs: 2000 },
+    ],
+    attachments: ATTACHMENTS,
+  };
+}
+
+function toModelMesh(part: Manifold, boneIndex: number): ModelMesh {
+  const mesh = part.getMesh();
+  const positions = positionsOf(mesh);
+  const vertexCount = positions.length / 3;
+  const boneIndices = new Uint8Array(vertexCount * 4);
+  const boneWeights = new Uint8Array(vertexCount * 4);
+  for (let vertex = 0; vertex < vertexCount; vertex++) {
+    boneIndices[vertex * 4] = boneIndex;
+    boneWeights[vertex * 4] = 255;
+  }
+  return { positions, indices: new Uint32Array(mesh.triVerts), boneIndices, boneWeights };
+}
