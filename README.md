@@ -10,6 +10,16 @@ The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**
 
 **Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
 
+## Place Props
+
+The app looks for a retail install in the Windows Program Files folders. Use **Choose folder** to select your World of Warcraft folder or its `_retail_` subfolder. A plain Base still works without the game.
+
+Search by file name, for example `crate`, `banner` or `skull`. The first search downloads the [community listfile](https://github.com/wowdev/wow-listfile) and caches names and IDs of world M2 files in the app's user data folder. The app checks for a newer list after three days and can reuse the cache offline. Game Models come from the local install. Search includes Props up to six game yards across any axis and skips missing or unreadable files.
+
+Drag a thumbnail to turn it, then click its name to place the Prop. Select a placement under **On the Base**. Use **Move**, **Rotate** or **Scale** to drag a handle, or enter values and click **Apply changes**. Positions are in millimetres from the centre of the Base. Each edit rebuilds the printable Base. A disconnected result leaves the previous placement intact.
+
+Design version 2 saves Prop IDs and transforms only. Version 1 opens with a plain Base. A Design with Props needs a local install containing those IDs.
+
 ## Install on Windows
 
 Download the `Armory2STL-Setup-…-x64.exe` installer from the latest [GitHub Release](https://github.com/EmericDavid/Armory2STL/releases/latest). The installer is unsigned. If Windows SmartScreen appears for this download, choose **More info**, then **Run anyway**.
@@ -31,6 +41,17 @@ npm test
 
 Electron downloads its binary the first time it runs.
 
+### Local retail tests
+
+These tests are opt-in and skip in CI or when no retail install is found. They read real Props and check one export in memory. The test cache of names lives under the system temporary directory.
+
+```powershell
+# Optional for a non-default install
+# $env:WOW_INSTALL = 'D:\Games\World of Warcraft'
+$env:ARMORY2STL_REAL_DATA = '1'
+npm test -- src/gameData/localProvider.test.ts
+```
+
 ## Release
 
 Run `npm run dist:win` on Windows to build the installer and update metadata in `dist/`. To publish, update the version in `package.json` and `package-lock.json`, commit it, then push a matching `vMAJOR.MINOR.PATCH` tag. The Windows release workflow tests the tagged build and publishes the installer, its `.blockmap` and `latest.yml` together on GitHub Releases. The publish step uses the workflow's built-in `GITHUB_TOKEN` as `GH_TOKEN`. It requires no additional repository secret.
@@ -38,7 +59,7 @@ Run `npm run dist:win` on Windows to build the installer and update metadata in 
 ## Layout
 
 - `src/core`: the pipeline. `buildPieces` and `exportPrintFiles` take a **Design** and a game data provider, and return the printable pieces or the export files. This is the main test seam.
-- `src/gameData`: the game data provider interface and the fake provider used by tests and early builds.
+- `src/gameData`: the local retail provider for Props and the fake provider used by tests and the synthetic Character.
 - `src/geometry`, `src/export`: the signed-distance voxel remesh, manifold-3d solids, and the STL and 3MF writers.
 - `src/armoryProxy`: the Cloudflare Worker that proxies Blizzard's Character Appearance API without exposing the client secret.
 - `src/main`, `src/preload`, `src/renderer`: the Electron main process and geometry worker, the bridge and the grey 3D view.

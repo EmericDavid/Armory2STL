@@ -1,20 +1,24 @@
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Design } from '../core/design';
-import { serializeDesign } from '../core/designFile';
+import { readBase, serializeDesign } from '../core/designFile';
+import { findRetailInstall } from '../gameData/localProvider';
 import { IPC, type Armory2StlApi } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
-import { runGeometry } from './runGeometry';
+import { runGeometry, useInstall } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
 
-let design: Design = { character: { raceId: 1, bodyType: 0 } };
+let design: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] } };
+let install: string | undefined;
 const designFilters = [{ name: 'Design JSON', extensions: ['json'] }];
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1100,
     height: 800,
+    minWidth: 840,
+    minHeight: 540,
     title: 'Armory2STL',
     backgroundColor: '#2b2b2e',
     webPreferences: {
@@ -31,7 +35,38 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-ipcMain.handle(IPC.buildPieces, () => runGeometry('buildPieces', design));
+ipcMain.handle(IPC.buildPieces, async (): ReturnType<Armory2StlApi['buildPieces']> => ({
+  pieces: await runGeometry('buildPieces', design), props: design.base.props, install,
+}));
+
+ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['chooseInstall']> => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  const options: OpenDialogOptions = { title: 'Choose World of Warcraft or _retail_', properties: ['openDirectory'] };
+  const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+  if (result.canceled || !result.filePaths[0]) return null;
+  const folder = await findRetailInstall(result.filePaths[0]);
+  if (!folder) throw new Error('Choose a World of Warcraft folder with an active retail install.');
+  useInstall(folder);
+  try {
+    const base = design.base.props.length ? await runGeometry('buildBase', design.base.props) : undefined;
+    install = folder;
+    return { folder, base };
+  } catch (error) {
+    useInstall(install);
+    throw error;
+  }
+});
+
+ipcMain.handle(IPC.searchProps, (_event, query: string, start: number): ReturnType<Armory2StlApi['searchProps']> =>
+  runGeometry('searchProps', { query, start }),
+);
+
+ipcMain.handle(IPC.setProps, async (_event, props: unknown): ReturnType<Armory2StlApi['setProps']> => {
+  const base = readBase({ props });
+  const preview = await runGeometry('buildBase', base.props);
+  design = { ...design, base };
+  return preview;
+});
 
 ipcMain.handle(IPC.saveDesign, async (event): ReturnType<Armory2StlApi['saveDesign']> => {
   const owner = BrowserWindow.fromWebContents(event.sender);
@@ -52,7 +87,7 @@ ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesi
 
   const loaded = await runGeometry('loadDesign', await readFile(path, 'utf8'));
   design = loaded.design;
-  return { path, pieces: loaded.pieces };
+  return { path, pieces: loaded.pieces, props: design.base.props };
 });
 
 ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['exportPrintFiles']> => {
@@ -91,7 +126,9 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
   return paths;
 });
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
+  install = await findRetailInstall();
+  useInstall(install);
   const window = createWindow();
   void offerAppUpdate(window);
   app.on('activate', () => {

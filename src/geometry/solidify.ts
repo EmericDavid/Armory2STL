@@ -1,33 +1,29 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { Box3, Triangle, Vector3 } from 'three';
 import type { GameModelMesh } from '../gameData/provider';
+import { hasCoincidentVertices, positionsOf } from './manifold';
 import { marchingCubes, type VoxelGrid } from './marchingCubes';
 
-const VOXEL_MM = 0.1;
+export const VOXEL_MM = 0.1;
 // Offset both sides so a sheet still spans three samples at the default detail.
 const RADIUS = 1.5;
 const BAND = RADIUS + 1;
 
-/** Rebuild the Figure in print space, without relying on closed or consistently wound parts. */
+/** Rebuild a Figure or Prop in print space. Check connectivity after fusion. */
 export function solidify(
   { Manifold, Mesh }: ManifoldToplevel, meshes: GameModelMesh[], printScale: number,
 ): Manifold {
   const { positions, indices } = marchingCubes(distanceField(meshes, printScale));
   const surface = new Manifold(new Mesh({ numProp: 3, vertProperties: positions, triVerts: indices }));
-  let simplified: Manifold;
   try {
     // Collapse redundant triangles on flat regions with a sub-voxel tolerance in mm.
-    simplified = surface.simplify(VOXEL_MM / 5);
+    const simplified = surface.simplify(VOXEL_MM / 5);
+    if (!hasCoincidentVertices(positionsOf(simplified.getMesh()))) return simplified;
+    // Narrow gaps can collapse to touching edges. Preserve finer detail there.
+    simplified.delete();
+    return surface.simplify(VOXEL_MM / 10);
   } finally {
     surface.delete();
-  }
-  try {
-    const parts = simplified.decompose();
-    if (parts.length === 1 && parts[0]!.volume() > 0) return parts[0]!;
-    for (const part of parts) part.delete();
-    throw new Error('The Figure is empty or has disconnected parts. Check that the parts touch.');
-  } finally {
-    simplified.delete();
   }
 }
 
@@ -38,11 +34,16 @@ function distanceField(meshes: GameModelMesh[], printScale: number): VoxelGrid {
   for (const { positions, indices } of meshes) {
     for (const index of indices) bounds.expandByPoint(point.fromArray(positions, index * 3));
   }
-  if (bounds.isEmpty()) throw new Error('The Figure has no triangles to solidify.');
+  if (bounds.isEmpty()) throw new Error('The Game Model has no triangles to solidify.');
   const origin = bounds.min.clone().multiplyScalar(voxelsPerYard).floor().addScalar(-Math.ceil(BAND));
   const size = bounds.max.clone().multiplyScalar(voxelsPerYard).ceil().sub(origin).addScalar(Math.ceil(BAND) + 1);
+  // The field and flood queue need eight bytes per sample, before triangulation.
+  const samples = size.x * size.y * size.z;
+  if (!Number.isSafeInteger(samples) || samples > 80_000_000) {
+    throw new Error('Too large to solidify. Reduce the scale and try again.');
+  }
   const grid: VoxelGrid = {
-    field: new Float32Array(size.x * size.y * size.z).fill(BAND),
+    field: new Float32Array(samples).fill(BAND),
     size, origin, voxelMm: VOXEL_MM,
   };
   const triangle = new Triangle();

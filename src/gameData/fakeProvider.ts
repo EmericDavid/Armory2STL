@@ -16,6 +16,23 @@ export function createFakeGameDataProvider(): GameDataProvider {
       if (raceId !== 1) throw new Error(`Character race ID ${raceId} is missing from the game data.`);
       return buildHumanoid(await loadManifold());
     },
+    async searchProps(query) {
+      if (!'crate.m2'.includes(query.toLowerCase())) return { results: [], next: null };
+      const crate = await this.loadProp(1);
+      return { results: [{ id: 1, fileName: 'crate.m2', preview: crate.meshes[0]! }], next: null };
+    },
+    async loadProp(id) {
+      if (id !== 1) throw new Error(`Prop ID ${id} is missing from the game data.`);
+      // An open crate, with its origin at a corner rather than the centre.
+      const crate = rigidPart([
+        0, 0, 0, 0.3, 0, 0, 0.3, 0.15, 0, 0, 0.15, 0,
+        0, 0, 0.2, 0.3, 0, 0.2, 0.3, 0.15, 0.2, 0, 0.15, 0.2,
+      ], [
+        0, 2, 1, 0, 3, 2, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
+        2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+      ]);
+      return { meshes: [crate], skeleton: [SKELETON[0]!], animations: [], attachments: [] };
+    },
   };
 }
 

@@ -5,13 +5,24 @@ import type { Character } from '../core/design';
  * local install or Blizzard's CDN) and the fake provider used by tests and by
  * early builds both implement it.
  *
- * Later tickets add the listing and search methods (races, Transmog, Mounts,
- * Props), the Mount and Prop loaders, and the preview textures and alpha masks
- * a Game Model also carries.
+ * Later tickets add races, Transmog, Mounts, preview textures and alpha masks.
  */
 export interface GameDataProvider {
   /** Assemble a Character at bind pose. Reject unavailable choices with errors naming the missing IDs. */
   assembleCharacter(character: Character): Promise<GameModel>;
+  searchProps(query: string, start?: number): Promise<PropSearch>;
+  loadProp(id: number): Promise<GameModel>;
+}
+
+export interface PropSearch {
+  results: PropMatch[];
+  next: number | null;
+}
+
+export interface PropMatch {
+  id: number;
+  fileName: string;
+  preview: Pick<GameModelMesh, 'positions' | 'indices'>;
 }
 
 /**

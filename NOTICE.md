@@ -4,11 +4,10 @@ Armory2STL is released under the MIT License (see `LICENSE`).
 
 ## wow.export
 
-Armory2STL copies, from its game-data tickets on, code from
-[wow.export](https://github.com/Kruithne/wow.export) (its CASC, DB2, M2 and
-character-assembly modules), adapted to run in this app. That code is used under
-the MIT License, whose notice follows, and every copied file keeps this notice in
-its header.
+The JavaScript in `src/gameData/wowExport` adapts [wow.export at 81cc25e4](https://github.com/Kruithne/wow.export/tree/81cc25e4c500d2153c503b381eba82a906f52ba8/src/js).
+The headers identify the upstream CASC, listfile, M2 and skin sources and retain
+their MIT notice. The local reader uses Node buffers in place of the upstream
+app's buffer wrapper and memory mapping, and keeps game coordinates Z up.
 
 ```
 MIT License

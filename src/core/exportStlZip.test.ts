@@ -5,9 +5,34 @@ import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider'
 import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
-const humanMale: Design = { character: { raceId: 1, bodyType: 0 } };
+const humanMale: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] } };
 
 describe('exporting a Design as a zip of STLs', () => {
+  it('solidifies two open crates and fuses both transformed Props into one watertight Base', async () => {
+    const design: Design = {
+      ...humanMale,
+      base: { props: [
+        { id: 1, xMm: 10, yMm: 3, rotationDeg: 90, scale: 1 },
+        { id: 1, xMm: -9, yMm: 0, rotationDeg: 0, scale: 0.5 },
+      ] },
+    };
+    const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
+    expect([...files.keys()].sort()).toEqual(['Base.stl', 'Figure.stl']);
+    const base = readBinaryStl(files.get('Base.stl')!);
+    expectSingleSolid(base);
+
+    // At 54 mm human height the long side is 8 mm and the short side is 4 mm.
+    // Only the rotated crate reaches above 8 mm. Both rise above the 4 mm Base.
+    const above = (z: number) => base.vertices.filter((_, i, v) => v[i - i % 3 + 2]! > z);
+    const tall = bounds({ vertices: above(8), triangles: [] });
+    expect(tall.min[0]).toBeCloseTo(8, 0);
+    expect(tall.max[0]).toBeCloseTo(12, 0);
+    expect(tall.min[1]).toBeCloseTo(-1, 0);
+    expect(tall.max[1]).toBeCloseTo(7, 0);
+    expect(tall.max[2]).toBeCloseTo(9.35, 0);
+    expect(bounds({ vertices: above(5), triangles: [] }).min[0]).toBeCloseTo(-11, 0);
+  });
+
   let entries: Map<string, Uint8Array>;
   beforeAll(async () => {
     entries = readZip(await exportStlZip(humanMale, createFakeGameDataProvider()));
@@ -54,6 +79,31 @@ describe('exporting a Design as a zip of STLs', () => {
 });
 
 describe('solidifying Game Model parts for export', () => {
+  it('fills a cavity when the Base seals the opening of an upside-down crate', async () => {
+    const data = createFakeGameDataProvider();
+    const crate = await data.loadProp(1);
+    for (const { positions } of crate.meshes) {
+      for (let z = 2; z < positions.length; z += 3) positions[z] = -positions[z]!;
+    }
+    const prop = { id: 1, xMm: 10, yMm: 0, rotationDeg: 0, scale: 1 };
+    const files = await exportStlZip({ ...humanMale, base: { props: [prop] } }, {
+      ...data, async loadProp() { return crate; },
+    });
+    expectSingleSolid(readBinaryStl(readZip(files).get('Base.stl')!));
+  });
+
+  it('refuses to export a Prop detached from the Base', async () => {
+    const prop = { id: 1, xMm: 23, yMm: 0, rotationDeg: 0, scale: 1 };
+    await expect(exportStlZip({ ...humanMale, base: { props: [prop] } }, createFakeGameDataProvider()))
+      .rejects.toThrow(/Base.*disconnected/);
+  });
+
+  it('explains how to resize a Prop too large to remesh', async () => {
+    const prop = { id: 1, xMm: 0, yMm: 0, rotationDeg: 0, scale: 1e6 };
+    await expect(exportStlZip({ ...humanMale, base: { props: [prop] } }, createFakeGameDataProvider()))
+      .rejects.toThrow(/reduce.*scale/i);
+  });
+
   it('gives an open shell thickness and seals its rim', async () => {
     const shell = rigidPart(
       [0, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2],
@@ -102,6 +152,7 @@ function expectSingleSolid(piece: StlMesh): void {
 
 async function exportFigure(meshes: GameModelMesh[]): Promise<StlMesh> {
   const provider: GameDataProvider = {
+    ...createFakeGameDataProvider(),
     async assembleCharacter() {
       return {
         meshes,

@@ -1,21 +1,44 @@
 /// <reference types="electron-vite/node" />
-import type { GeometryOperations } from './geometryWorker';
+import { MessageChannel, type Worker } from 'node:worker_threads';
+import { app } from 'electron';
+import type { GeometryOperations, Request } from './geometryWorker';
 import createWorker from './geometryWorker?nodeWorker';
 
-/** One job per worker so its voxel grid and WASM heap are released on exit. */
+let worker: Worker | undefined;
+let install: string | undefined;
+
+export function useInstall(folder: string | undefined): void {
+  if (worker) void worker.terminate();
+  worker = undefined;
+  install = folder;
+}
+
+/** Reuse the retail indexes across searches and edits. Each job has its own reply port. */
 export function runGeometry<K extends keyof GeometryOperations>(
   operation: K,
-  input: Parameters<GeometryOperations[K]>[0],
+  input: Request<K>['input'],
 ): Promise<Awaited<ReturnType<GeometryOperations[K]>>> {
   return new Promise((resolve, reject) => {
-    const worker = createWorker({ workerData: { operation, input } });
+    if (!worker) {
+      const current = createWorker({ workerData: { install, cacheDir: app.getPath('userData') } });
+      current.once('exit', () => { if (worker === current) worker = undefined; });
+      worker = current;
+    }
+    const active = worker;
+    const { port1, port2 } = new MessageChannel();
     const onExit = (code: number) => reject(new Error(`Geometry worker exited without a result (code ${code}).`));
-    worker.once('exit', onExit);
-    worker.once('error', reject);
-    worker.once('messageerror', reject);
-    worker.once('message', (result) => {
-      worker.off('exit', onExit);
-      resolve(result);
+    active.once('exit', onExit);
+    active.once('error', reject);
+    port1.once('close', () => {
+      active.off('exit', onExit);
+      active.off('error', reject);
+      reject(new Error('Geometry worker closed without a result.'));
     });
+    port1.once('messageerror', reject);
+    port1.once('message', ({ result, error }) => {
+      if (error) reject(error);
+      else resolve(result);
+    });
+    active.postMessage({ operation, input, port: port2 } satisfies Request<K>, [port2]);
   });
 }

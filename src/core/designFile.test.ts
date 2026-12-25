@@ -5,7 +5,8 @@ import type { Design } from './design';
 import { loadDesign, serializeDesign } from './designFile';
 import { exportStlZip } from './exportStlZip';
 
-const design: Design = { character: { raceId: 1, bodyType: 1 } };
+const prop = { id: 1, xMm: 8, yMm: -2, rotationDeg: 31, scale: 0.75 };
+const design: Design = { character: { raceId: 1, bodyType: 1 }, base: { props: [prop] } };
 
 describe('saving, loading and exporting a Design', () => {
   // Both exports and the loaded preview each remesh the full Figure.
@@ -20,7 +21,7 @@ describe('saving, loading and exporting a Design', () => {
   });
 
   it('identifies the missing race when the game data cannot assemble the saved Character', async () => {
-    const unavailableRace: Design = { character: { raceId: 9999, bodyType: 0 } };
+    const unavailableRace: Design = { ...design, character: { raceId: 9999, bodyType: 0 } };
 
     await expect(loadDesign(serializeDesign(unavailableRace), createFakeGameDataProvider()))
       .rejects.toThrow('Character race ID 9999 is missing from the game data.');
@@ -28,21 +29,41 @@ describe('saving, loading and exporting a Design', () => {
 
   it('writes only versioned choices even if the input carries other data', () => {
     const designWithAssets = {
+      base: { props: [{ ...prop, meshes: ['synthetic'] }] },
       character: { ...design.character, texture: 'synthetic texture' },
       geometry: [0, 0, 0],
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 1,
+      version: 2,
       character: { raceId: 1, bodyType: 1 },
+      base: { props: [prop] },
     });
   });
 
-  it.each([0, 2])('explains why format version %i cannot be opened', async (version) => {
+  it('opens a version 1 Design with a plain Base', async () => {
+    const file = '{"version":1,"character":{"raceId":1,"bodyType":0}}';
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.base.props).toEqual([]);
+  });
+
+  it('identifies an unavailable Prop instead of silently opening a plain Base', async () => {
+    const file = serializeDesign({ ...design, base: { props: [{ ...prop, id: 9876 }] } });
+    await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Prop ID 9876/);
+  });
+
+  it.each([{ id: -1 }, { scale: 0 }, { xMm: null }, { rotationDeg: '90' }])(
+    'rejects invalid Prop choices %o before building the preview', async (invalid) => {
+      const file = JSON.stringify({ version: 2, ...design, base: { props: [{ ...prop, ...invalid }] } });
+      await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Prop/);
+    },
+  );
+
+  it.each([0, 3])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports version 1.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 and 2.`);
   });
 
   it.each([

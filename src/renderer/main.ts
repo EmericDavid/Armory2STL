@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { PrintPieces, Solid } from '../geometry/solid';
 import type { Armory2StlApi } from '../shared/api';
+import { propEditor } from './propEditor';
 
 declare global {
   interface Window {
@@ -51,16 +52,24 @@ function toMesh(solid: Solid): THREE.Mesh {
   return new THREE.Mesh(faceted, grey);
 }
 
-let preview: THREE.Mesh[] = [];
+const preview: Partial<Record<keyof PrintPieces, THREE.Mesh>> = {};
+
+function showPiece(name: keyof PrintPieces, solid: Solid): void {
+  const previous = preview[name];
+  if (previous) {
+    scene.remove(previous);
+    previous.geometry.dispose();
+  }
+  const mesh = toMesh(solid);
+  preview[name] = mesh;
+  scene.add(mesh);
+}
+
+const editor = propEditor(scene, controls, runAction, (base) => showPiece('base', base));
 
 function showPieces({ base, figure }: PrintPieces): void {
-  const next = [toMesh(base), toMesh(figure)];
-  for (const mesh of preview) {
-    scene.remove(mesh);
-    mesh.geometry.dispose();
-  }
-  scene.add(...next);
-  preview = next;
+  showPiece('base', base);
+  showPiece('figure', figure);
 }
 
 function resize(): void {
@@ -74,9 +83,10 @@ resize();
 renderer.setAnimationLoop(() => renderer.render(scene, camera));
 
 function setBusy(busy: boolean): void {
+  editor.setBusy(busy);
   openButton.disabled = busy;
   saveButton.disabled = busy;
-  exportButton.disabled = busy || preview.length === 0;
+  exportButton.disabled = busy || !preview.figure;
 }
 
 async function runAction(progress: string, failure: string, action: () => Promise<string>): Promise<void> {
@@ -101,6 +111,7 @@ openButton.addEventListener('click', () => {
     if (!opened) return '';
 
     showPieces(opened.pieces);
+    editor.showProps(opened.props);
     return `Opened ${opened.path}`;
   });
 });
@@ -119,6 +130,9 @@ exportButton.addEventListener('click', () => {
 });
 
 await runAction('Building the Figure…', 'Could not build the Figure.', async () => {
-  showPieces(await window.armory2stl.buildPieces());
+  const current = await window.armory2stl.buildPieces();
+  showPieces(current.pieces);
+  editor.showInstall(current.install);
+  editor.showProps(current.props);
   return '';
 });

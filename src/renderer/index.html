@@ -10,23 +10,93 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2b2e;
         font: 14px system-ui, sans-serif; color: #e8e8ea; }
-      #view { position: fixed; inset: 0; }
-      #toolbar { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap;
+      * { box-sizing: border-box; }
+      body { display: grid; grid-template-columns: minmax(0, 1fr) 336px; color-scheme: dark; }
+      #view { position: relative; min-height: 0; }
+      #toolbar { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; flex-wrap: wrap;
         gap: 12px; align-items: center; }
-      button { font: inherit; padding: 8px 16px; border: 0; border-radius: 6px;
-        background: #4a7bd0; color: white; cursor: pointer; }
-      button:disabled { background: #555; cursor: default; }
-      #status { opacity: 0.8; overflow-wrap: anywhere; }
+      button, input, select { font: inherit; padding: 8px 12px; border: 0; border-radius: 6px; min-width: 0; }
+      button { background: #404149; color: white; cursor: pointer; }
+      button:hover:enabled { filter: brightness(1.2); }
+      button:disabled { opacity: .55; cursor: default; }
+      button.primary, button[aria-pressed=true] { background: #3767b8; }
+      input, select { width: 100%; background: #18191d; border: 1px solid #44454c; }
+      #status { position: absolute; bottom: 12px; left: 16px; right: 16px; overflow-wrap: anywhere;
+        background: #222328ee; border-radius: 6px; padding: 8px; pointer-events: none; }
+      #status:empty { display: none; }
+      aside { overflow-y: auto; padding: 18px; background: #222328; border-left: 1px solid #393a41; }
+      fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+      h1 { font-size: 19px; margin: 0; }
+      h2 { font-size: 15px; margin: 0 0 10px; }
+      section { margin-top: 16px; padding-top: 16px; border-top: 1px solid #414248; }
+      p, label { color: #b7bac5; font-size: 13px; overflow-wrap: anywhere; }
+      p { margin: 8px 0; }
+      .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+      label input { margin-top: 4px; color: white; }
+      #remove { color: #ffb9b9; }
+      #results article { background: #303138; border-radius: 8px; overflow: hidden; }
+      #results button { font-size: 12px; width: 100%; padding: 8px; text-overflow: ellipsis;
+        overflow: hidden; white-space: nowrap; border-radius: 0; }
+      #results canvas { display: block; width: 100%; cursor: grab; }
+      #results canvas:active { cursor: grabbing; }
+      #search button { flex-shrink: 0; }
     </style>
   </head>
   <body>
-    <div id="view"></div>
-    <div id="toolbar">
-      <button id="open-design" disabled>Open Design</button>
-      <button id="save-design" disabled>Save Design</button>
-      <button id="export" disabled>Export print files</button>
+    <main id="view">
+      <div id="toolbar">
+        <button id="open-design" disabled>Open Design</button>
+        <button id="save-design" disabled>Save Design</button>
+        <button id="export" class="primary" disabled>Export print files</button>
+      </div>
       <span id="status" role="status">Building the Figure…</span>
-    </div>
+    </main>
+    <aside aria-label="Base editor">
+      <fieldset id="editor" disabled>
+        <div class="row">
+          <h1>Base Props</h1>
+          <button id="choose">Choose folder</button>
+        </div>
+        <p id="install"></p>
+        <section>
+          <h2>On the Base</h2>
+          <p id="empty">Place a Prop from the search results.</p>
+          <form id="placement" hidden>
+            <select id="placed" aria-label="Selected Prop"></select>
+            <div class="grid">
+              <label>X (mm)<input type="number" step="any" id="x" required /></label>
+              <label>Y (mm)<input type="number" step="any" id="y" required /></label>
+              <label>Rotation (°)<input type="number" step="any" id="rotation" required /></label>
+              <label>Scale (%)<input type="number" step="any" min="0.01" id="scale" required /></label>
+            </div>
+            <div class="row" id="tools">
+              <button type="button" value="translate" aria-pressed="false">Move</button>
+              <button type="button" value="rotate" aria-pressed="false">Rotate</button>
+              <button type="button" value="scale" aria-pressed="false">Scale</button>
+            </div>
+            <p>Drag a handle in the view or enter values and apply.</p>
+            <div class="row">
+              <button type="button" id="remove">Remove</button>
+              <button class="primary">Apply changes</button>
+            </div>
+          </form>
+        </section>
+        <section>
+          <h2>Find a Prop</h2>
+          <form class="row" id="search">
+            <input id="query" type="search" aria-label="Prop file name" placeholder="Crate, banner, skull…" required />
+            <button class="primary">Search</button>
+          </form>
+          <p id="hint">The first search downloads a community list of file names.</p>
+          <div class="grid" id="results"></div>
+          <div class="row">
+            <button id="previous" hidden>Previous</button>
+            <button id="next" hidden>Next</button>
+          </div>
+        </section>
+      </fieldset>
+    </aside>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
