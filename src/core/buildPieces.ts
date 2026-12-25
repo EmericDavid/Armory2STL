@@ -3,7 +3,8 @@ import type { Design } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { loadManifold, positionsOf } from '../geometry/manifold';
 import type { PrintPieces, Solid } from '../geometry/solid';
-import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
+import { solidify } from '../geometry/solidify';
+import type { GameDataProvider } from '../gameData/provider';
 
 /**
  * The fixed Base of this first version: a round, beveled disc, in mm.
@@ -19,7 +20,7 @@ const BASE = { diameter: 32, height: 4, bevel: 1, segments: 96 };
 export async function buildPieces(design: Design, gameData: GameDataProvider): Promise<PrintPieces> {
   const wasm = await loadManifold();
   const gameModel = await gameData.assembleCharacter(design.character);
-  const figure = fuseFigure(wasm, gameModel.meshes, DEFAULT_PRINT_SCALE);
+  const figure = solidify(wasm, gameModel.meshes, DEFAULT_PRINT_SCALE);
   let standing: Manifold;
   try {
     standing = figure.translate(0, 0, BASE.height - figure.boundingBox().min[2]);
@@ -28,36 +29,6 @@ export async function buildPieces(design: Design, gameData: GameDataProvider): P
   }
   const figureSolid = toSolid(standing);
   return { base: toSolid(buildBase(wasm)), figure: figureSolid };
-}
-
-/**
- * Fuses the Character's parts into one solid with an exact union, scaled from
- * yards to millimetres by the Print Scale.
- *
- * Interim: this only works on closed, manifold parts such as the fake
- * provider's. Real game parts are open and overlapping, so ticket 02 replaces
- * it with the voxel remesh of ADR-0004.
- */
-function fuseFigure(wasm: ManifoldToplevel, meshes: GameModelMesh[], printScale: number): Manifold {
-  const { Manifold, Mesh } = wasm;
-  const parts: Manifold[] = [];
-  try {
-    for (const part of meshes) {
-      const vertProperties = part.positions.map((coordinate) => coordinate * printScale);
-      const mesh = new Mesh({ numProp: 3, vertProperties, triVerts: part.indices });
-      mesh.merge();
-      try {
-        parts.push(new Manifold(mesh));
-      } catch (error) {
-        throw new Error('A Figure part is not a closed solid; open parts need the voxel remesh (ticket 02).', {
-          cause: error,
-        });
-      }
-    }
-    return Manifold.union(parts);
-  } finally {
-    for (const part of parts) part.delete();
-  }
 }
 
 function buildBase({ Manifold }: ManifoldToplevel): Manifold {

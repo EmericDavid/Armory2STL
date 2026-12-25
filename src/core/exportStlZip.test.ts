@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Design } from './design';
 import { exportStlZip } from './exportStlZip';
-import { createFakeGameDataProvider } from '../gameData/fakeProvider';
-import type { GameDataProvider } from '../gameData/provider';
-import { bounds, isWatertight, readBinaryStl, readZip, shellCount, volume } from '../testSupport/printFiles';
+import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
+import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
+import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
 const humanMale: Design = { character: { raceId: 1, bodyType: 0 } };
 
@@ -21,10 +21,7 @@ describe('exporting a Design as a zip of STLs', () => {
   });
 
   it.each(['Base.stl', 'Figure.stl'])('makes %s one watertight solid with positive volume', (name) => {
-    const piece = readBinaryStl(entries.get(name)!);
-    expect(isWatertight(piece)).toBe(true);
-    expect(shellCount(piece)).toBe(1);
-    expect(volume(piece)).toBeGreaterThan(0);
+    expectSingleSolid(readBinaryStl(entries.get(name)!));
   });
 
   it('writes both pieces in millimetres, the Figure standing on the Base', () => {
@@ -44,33 +41,79 @@ describe('exporting a Design as a zip of STLs', () => {
       expect(figure.max[axis]).toBeLessThan(base.max[axis]!);
     }
   });
+
+  it('keeps the open shoulder guards and zero-thickness cape fused to the overlapping body parts', () => {
+    const figure = readBinaryStl(entries.get('Figure.stl')!);
+    const { min, max } = bounds(figure);
+    // At print size only the guards reach 12.5 mm to each side and the cape reaches 9 mm behind.
+    expect(min[0]).toBeLessThan(-12.5);
+    expect(max[0]).toBeGreaterThan(12.5);
+    expect(max[1]).toBeGreaterThan(9);
+    expect(shellCount(figure)).toBe(1);
+  });
 });
 
-describe('exporting a Character made of open parts', () => {
-  // Until the voxel remesh of ticket 02, open parts cannot be fused: the export
-  // must say so instead of writing a broken Figure.
-  const openShell: GameDataProvider = {
+describe('solidifying Game Model parts for export', () => {
+  it('gives an open shell thickness and seals its rim', async () => {
+    const shell = rigidPart(
+      [0, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2],
+      [0, 1, 3, 0, 3, 2, 1, 2, 3], // tetrahedron missing its floor
+    );
+    expectSingleSolid(await exportFigure([shell]));
+  });
+
+  it('fills overlapping parts without leaving internal shells or counting the overlap twice', async () => {
+    const box = (x: number) => rigidPart([
+      x, 0, 0, x + 0.2, 0, 0, x + 0.2, 0.2, 0, x, 0.2, 0,
+      x, 0, 0.2, x + 0.2, 0, 0.2, x + 0.2, 0.2, 0.2, x, 0.2, 0.2,
+    ], [
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+      1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ]);
+    const figure = await exportFigure([box(0), box(0.1)]);
+    expectSingleSolid(figure);
+    // At default Print Scale the union measures 8.02 x 5.35 x 5.35 mm before thickening.
+    expect(volume(figure)).toBeGreaterThan(225);
+    expect(volume(figure)).toBeLessThan(275);
+  });
+
+  it('gives a zero-thickness card a printable wall even between voxel planes', async () => {
+    const card = rigidPart([
+      -0.1, 0.002, 0, 0.1, 0.002, 0, 0.1, 0.002, 0.2, -0.1, 0.002, 0.2,
+    ], [0, 1, 2, 0, 2, 3]);
+    const figure = await exportFigure([card]);
+    const { min, max } = bounds(figure);
+    expectSingleSolid(figure);
+    // Three 0.1 mm voxels through the sheet at print size.
+    expect(max[1] - min[1]).toBeCloseTo(0.3, 1);
+  });
+
+  it('refuses to export unrelated islands as one Figure', async () => {
+    const sheet = (z: number) => rigidPart([0, 0, z, 0.1, 0, z, 0, 0.1, z], [0, 1, 2]);
+    await expect(exportFigure([sheet(0), sheet(0.2)])).rejects.toThrow(/disconnected/i);
+  });
+});
+
+function expectSingleSolid(piece: StlMesh): void {
+  expect(isWatertight(piece)).toBe(true);
+  expect(shellCount(piece)).toBe(1);
+  expect(volume(piece)).toBeGreaterThan(0);
+}
+
+async function exportFigure(meshes: GameModelMesh[]): Promise<StlMesh> {
+  const provider: GameDataProvider = {
     async assembleCharacter() {
       return {
-        meshes: [
-          {
-            positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]),
-            indices: new Uint32Array([0, 1, 3, 0, 3, 2, 1, 2, 3]), // a tetrahedron missing its floor
-            boneIndices: new Uint8Array(16),
-            boneWeights: new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]),
-          },
-        ],
+        meshes,
         skeleton: [{ name: 'Root', parent: -1, pivot: [0, 0, 0] }],
         animations: [],
         attachments: [],
       };
     },
   };
-
-  it('fails with a message naming the open part', async () => {
-    await expect(exportStlZip(humanMale, openShell)).rejects.toThrow(/not a closed solid/);
-  });
-});
+  const files = readZip(await exportStlZip(humanMale, provider));
+  return readBinaryStl(files.get('Figure.stl')!);
+}
 
 describe('the print file checks themselves', () => {
   const tetrahedron = {

@@ -7,8 +7,8 @@ import type { Attachment, Bone, GameDataProvider, GameModel, GameModelMesh, Vec3
  * A game data provider that returns synthetic shapes instead of game files.
  *
  * Both body types of race 1 use the same capsule-and-box humanoid, as tall as a
- * human male, feet on z = 0, facing -Y. Each body part is its own closed mesh,
- * rigidly bound to one bone. No Blizzard file is involved.
+ * human male, feet on z = 0, facing -Y. The body parts overlap, the shoulder
+ * guards are open shells and the cape is a single card. No Blizzard file is involved.
  */
 export function createFakeGameDataProvider(): GameDataProvider {
   return {
@@ -77,10 +77,19 @@ function buildHumanoid(wasm: ManifoldToplevel): GameModel {
   ];
 
   const meshes = parts.map(([part, boneName]) => {
-    const mesh = toGameModelMesh(part, bone(boneName));
-    part.delete();
-    return mesh;
+    try {
+      const mesh = part.getMesh();
+      return rigidPart(positionsOf(mesh), mesh.triVerts, bone(boneName));
+    } finally {
+      part.delete();
+    }
   });
+
+  meshes.push(shoulderGuard(1), shoulderGuard(-1));
+  // A zero-thickness cape, sloping out from inside the back of the torso.
+  meshes.push(rigidPart([
+    -0.22, 0.11, 1.55, 0.22, 0.11, 1.55, 0.28, 0.36, 0.52, -0.28, 0.36, 0.52,
+  ], [0, 1, 2, 0, 2, 3], bone('Spine')));
 
   return {
     meshes,
@@ -94,9 +103,21 @@ function buildHumanoid(wasm: ManifoldToplevel): GameModel {
   };
 }
 
-function toGameModelMesh(part: Manifold, boneIndex: number): GameModelMesh {
-  const mesh = part.getMesh();
-  const positions = positionsOf(mesh);
+/** Bent armour with an open underside and an outer lip. */
+function shoulderGuard(side: 1 | -1): GameModelMesh {
+  const positions = [
+    side * 0.2, -0.12, 1.58, side * 0.2, 0.12, 1.58,
+    side * 0.34, -0.16, 1.68, side * 0.34, 0.16, 1.68,
+    side * 0.46, -0.13, 1.6, side * 0.46, 0.13, 1.6,
+    side * 0.49, -0.12, 1.49, side * 0.49, 0.12, 1.49,
+  ];
+  const indices = [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 6, 5, 5, 6, 7];
+  if (side === -1) indices.reverse();
+  return rigidPart(positions, indices, bone(side === 1 ? 'ArmL' : 'ArmR'));
+}
+
+/** Bind a synthetic part to one bone, defaulting to the root for standalone fixtures. */
+export function rigidPart(positions: ArrayLike<number>, indices: ArrayLike<number>, boneIndex = 0): GameModelMesh {
   const vertexCount = positions.length / 3;
   const boneIndices = new Uint8Array(vertexCount * 4);
   const boneWeights = new Uint8Array(vertexCount * 4);
@@ -104,5 +125,5 @@ function toGameModelMesh(part: Manifold, boneIndex: number): GameModelMesh {
     boneIndices[vertex * 4] = boneIndex;
     boneWeights[vertex * 4] = 255;
   }
-  return { positions, indices: new Uint32Array(mesh.triVerts), boneIndices, boneWeights };
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices), boneIndices, boneWeights };
 }

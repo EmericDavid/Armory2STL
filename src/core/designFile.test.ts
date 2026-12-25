@@ -8,7 +8,8 @@ import { exportStlZip } from './exportStlZip';
 const design: Design = { character: { raceId: 1, bodyType: 1 } };
 
 describe('saving, loading and exporting a Design', () => {
-  it('preserves the choices and both exported pieces after reloading', async () => {
+  // Both exports and the loaded preview each remesh the full Figure.
+  it('preserves the choices and both exported pieces after reloading', { timeout: 30_000 }, async () => {
     const gameData = createFakeGameDataProvider();
     const before = readZip(await exportStlZip(design, gameData));
     const loaded = await loadDesign(serializeDesign(design), gameData);

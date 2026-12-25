@@ -1,16 +1,12 @@
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
-import { buildPieces } from '../core/buildPieces';
 import type { Design } from '../core/design';
-import { loadDesign, serializeDesign } from '../core/designFile';
-import { exportPrintFiles } from '../core/exportPrintFiles';
-import { createFakeGameDataProvider } from '../gameData/fakeProvider';
+import { serializeDesign } from '../core/designFile';
 import { IPC, type Armory2StlApi } from '../shared/api';
+import { runGeometry } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
 
-// Until the real provider lands (ticket 12), the app shows the synthetic Figure.
-const gameData = createFakeGameDataProvider();
 let design: Design = { character: { raceId: 1, bodyType: 0 } };
 const designFilters = [{ name: 'Design JSON', extensions: ['json'] }];
 
@@ -34,7 +30,7 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-ipcMain.handle(IPC.buildPieces, () => buildPieces(design, gameData));
+ipcMain.handle(IPC.buildPieces, () => runGeometry('buildPieces', design));
 
 ipcMain.handle(IPC.saveDesign, async (event): ReturnType<Armory2StlApi['saveDesign']> => {
   const owner = BrowserWindow.fromWebContents(event.sender);
@@ -53,7 +49,7 @@ ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesi
   const path = choice.filePaths[0];
   if (choice.canceled || !path) return null;
 
-  const loaded = await loadDesign(await readFile(path, 'utf8'), gameData);
+  const loaded = await runGeometry('loadDesign', await readFile(path, 'utf8'));
   design = loaded.design;
   return { path, pieces: loaded.pieces };
 });
@@ -90,7 +86,7 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
   }
 
   const paths = { stlZip, threeMf };
-  await savePrintFiles(paths, await exportPrintFiles(design, gameData), existingThreeMfStats);
+  await savePrintFiles(paths, await runGeometry('exportPrintFiles', design), existingThreeMfStats);
   return paths;
 });
 

@@ -6,7 +6,9 @@ The app reads game data on your own machine and never hosts or redistributes any
 
 ## Status
 
-The first end-to-end path works on synthetic data: the app shows a capsule-and-box **Figure** from a fake game data provider, standing on a fixed round, beveled 32 mm **Base**. **Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
+The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**. The fake game data provider supplies overlapping body parts, open shoulder guards and a zero-thickness cape. A worker remeshes them into one solid at 0.1 mm detail. The grey view shows the geometry that will print.
+
+**Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
 
 ## Develop
 
@@ -27,9 +29,9 @@ Electron downloads its binary the first time it runs.
 
 - `src/core`: the pipeline. `buildPieces` and `exportPrintFiles` take a **Design** and a game data provider, and return the printable pieces or the export files. This is the main test seam.
 - `src/gameData`: the game data provider interface and the fake provider used by tests and early builds.
-- `src/geometry`, `src/export`: solids, manifold-3d loading, and the STL and 3MF writers.
+- `src/geometry`, `src/export`: the signed-distance voxel remesh, manifold-3d solids, and the STL and 3MF writers.
 - `src/armoryProxy`: the Cloudflare Worker that proxies Blizzard's Character Appearance API without exposing the client secret.
-- `src/main`, `src/preload`, `src/renderer`: the Electron main process, the bridge and the grey 3D view.
+- `src/main`, `src/preload`, `src/renderer`: the Electron main process and geometry worker, the bridge and the grey 3D view.
 
 ## Decisions
 
