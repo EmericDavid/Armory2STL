@@ -28,6 +28,7 @@ Electron downloads its binary the first time it runs.
 - `src/core`: the pipeline. `buildPieces` and `exportPrintFiles` take a **Design** and a game data provider, and return the printable pieces or the export files. This is the main test seam.
 - `src/gameData`: the game data provider interface and the fake provider used by tests and early builds.
 - `src/geometry`, `src/export`: solids, manifold-3d loading, and the STL and 3MF writers.
+- `src/armoryProxy`: the Cloudflare Worker that proxies Blizzard's Character Appearance API without exposing the client secret.
 - `src/main`, `src/preload`, `src/renderer`: the Electron main process, the bridge and the grey 3D view.
 
 ## Decisions
