@@ -10,6 +10,12 @@ The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**
 
 **Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
 
+## Install on Windows
+
+Download the `Armory2STL-Setup-…-x64.exe` installer from the latest [GitHub Release](https://github.com/EmericDavid/Armory2STL/releases/latest). The installer is unsigned. If Windows SmartScreen appears for this download, choose **More info**, then **Run anyway**.
+
+Armory2STL checks for updates at startup. Choose **Update and restart** to download and install a newer version, or **Later** to keep working and check again at the next launch.
+
 ## Develop
 
 Needs Node.js 22.12 or later, on Windows.
@@ -24,6 +30,10 @@ npm test
 ```
 
 Electron downloads its binary the first time it runs.
+
+## Release
+
+Run `npm run dist:win` on Windows to build the installer and update metadata in `dist/`. To publish, update the version in `package.json` and `package-lock.json`, commit it, then push a matching `vMAJOR.MINOR.PATCH` tag. The Windows release workflow tests the tagged build and publishes the installer, its `.blockmap` and `latest.yml` together on GitHub Releases. The publish step uses the workflow's built-in `GITHUB_TOKEN` as `GH_TOKEN`. It requires no additional repository secret.
 
 ## Layout
 

@@ -1,0 +1,15 @@
+appId: com.emericdavid.armory2stl
+productName: Armory2STL
+files:
+  - out/**/*
+  - LICENSE
+  - NOTICE.md
+win:
+  target: nsis
+  verifyUpdateCodeSignature: false
+nsis:
+  artifactName: Armory2STL-Setup-${version}-${arch}.${ext}
+publish:
+  provider: github
+  owner: EmericDavid
+  repo: Armory2STL

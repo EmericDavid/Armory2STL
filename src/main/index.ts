@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import type { Design } from '../core/design';
 import { serializeDesign } from '../core/designFile';
 import { IPC, type Armory2StlApi } from '../shared/api';
+import { offerAppUpdate } from './appUpdate';
 import { runGeometry } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
 
@@ -91,7 +92,8 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
 });
 
 void app.whenReady().then(() => {
-  createWindow();
+  const window = createWindow();
+  void offerAppUpdate(window);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
