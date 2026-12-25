@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Solid } from '../geometry/solid';
+import type { PrintPieces, Solid } from '../geometry/solid';
 import type { Armory2StlApi } from '../shared/api';
 
 declare global {
@@ -10,6 +10,8 @@ declare global {
 }
 
 const view = document.getElementById('view')!;
+const openButton = document.getElementById('open-design') as HTMLButtonElement;
+const saveButton = document.getElementById('save-design') as HTMLButtonElement;
 const exportButton = document.getElementById('export') as HTMLButtonElement;
 const status = document.getElementById('status')!;
 
@@ -49,6 +51,18 @@ function toMesh(solid: Solid): THREE.Mesh {
   return new THREE.Mesh(faceted, grey);
 }
 
+let preview: THREE.Mesh[] = [];
+
+function showPieces({ base, figure }: PrintPieces): void {
+  const next = [toMesh(base), toMesh(figure)];
+  for (const mesh of preview) {
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+  }
+  scene.add(...next);
+  preview = next;
+}
+
 function resize(): void {
   const { clientWidth: width, clientHeight: height } = view;
   renderer.setSize(width, height);
@@ -59,24 +73,51 @@ window.addEventListener('resize', resize);
 resize();
 renderer.setAnimationLoop(() => renderer.render(scene, camera));
 
-exportButton.addEventListener('click', async () => {
-  exportButton.disabled = true;
-  status.textContent = 'Exporting…';
+function setBusy(busy: boolean): void {
+  openButton.disabled = busy;
+  saveButton.disabled = busy;
+  exportButton.disabled = busy || preview.length === 0;
+}
+
+async function runAction(progress: string, failure: string, action: () => Promise<string>): Promise<void> {
+  setBusy(true);
+  status.textContent = progress;
   try {
-    const path = await window.armory2stl.exportStlZip();
-    status.textContent = path ? `Saved ${path}` : '';
+    status.textContent = await action();
   } catch (error) {
-    status.textContent = `Export failed: ${messageOf(error)}`;
+    status.textContent = `${failure} ${messageOf(error)}`;
   } finally {
-    exportButton.disabled = false;
+    setBusy(false);
   }
+}
+
+function savedStatus(path: string | null): string {
+  return path ? `Saved ${path}` : '';
+}
+
+openButton.addEventListener('click', () => {
+  void runAction('Opening Design…', 'Could not open the Design.', async () => {
+    const opened = await window.armory2stl.openDesign();
+    if (!opened) return '';
+
+    showPieces(opened.pieces);
+    return `Opened ${opened.path}`;
+  });
 });
 
-try {
-  const pieces = await window.armory2stl.buildPieces();
-  scene.add(toMesh(pieces.base), toMesh(pieces.figure));
-  status.textContent = '';
-  exportButton.disabled = false;
-} catch (error) {
-  status.textContent = `Could not build the Figure: ${messageOf(error)}`;
-}
+saveButton.addEventListener('click', () => {
+  void runAction('Saving Design…', 'Could not save the Design.', async () => {
+    return savedStatus(await window.armory2stl.saveDesign());
+  });
+});
+
+exportButton.addEventListener('click', () => {
+  void runAction('Exporting…', 'Export failed.', async () => {
+    return savedStatus(await window.armory2stl.exportStlZip());
+  });
+});
+
+await runAction('Building the Figure…', 'Could not build the Figure.', async () => {
+  showPieces(await window.armory2stl.buildPieces());
+  return '';
+});

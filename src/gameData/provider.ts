@@ -10,7 +10,7 @@ import type { Character } from '../core/design';
  * a Game Model also carries.
  */
 export interface GameDataProvider {
-  /** Assemble a Character into one skinned Game Model, at bind pose. */
+  /** Assemble a Character at bind pose. Reject unavailable choices with errors naming the missing IDs. */
   assembleCharacter(character: Character): Promise<GameModel>;
 }
 

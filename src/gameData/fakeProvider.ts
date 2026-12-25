@@ -6,13 +6,14 @@ import type { Attachment, Bone, GameDataProvider, GameModel, GameModelMesh, Vec3
 /**
  * A game data provider that returns synthetic shapes instead of game files.
  *
- * Every Character comes out as the same capsule-and-box humanoid, as tall as a
+ * Both body types of race 1 use the same capsule-and-box humanoid, as tall as a
  * human male, feet on z = 0, facing -Y. Each body part is its own closed mesh,
  * rigidly bound to one bone. No Blizzard file is involved.
  */
 export function createFakeGameDataProvider(): GameDataProvider {
   return {
-    async assembleCharacter() {
+    async assembleCharacter({ raceId }) {
+      if (raceId !== 1) throw new Error(`Character race ID ${raceId} is missing from the game data.`);
       return buildHumanoid(await loadManifold());
     },
   };

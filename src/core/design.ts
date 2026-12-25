@@ -2,9 +2,7 @@
  * A Design is everything the user chose for one figurine. It holds choices
  * only (IDs and settings), never geometry or game assets.
  *
- * Ticket 01 keeps it in memory with the fields that exist so far; saving,
- * versioning and the later fields (Mount, Pose, Base, Print Scale…) come with
- * the tickets that introduce them.
+ * See designFile.ts for the on-disk format and versioning rules.
  */
 export interface Design {
   character: Character;
