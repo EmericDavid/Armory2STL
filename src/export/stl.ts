@@ -1,7 +1,15 @@
-import type { Solid } from '../geometry/solid';
+import { zipSync } from 'fflate';
+import type { PrintPieces, Solid } from '../geometry/solid';
 
 const HEADER_BYTES = 80;
 const TRIANGLE_BYTES = 50;
+
+export function writeStlZip({ base, figure }: PrintPieces): Uint8Array {
+  return zipSync({
+    'Base.stl': writeBinaryStl(base, 'Base'),
+    'Figure.stl': writeBinaryStl(figure, 'Figure'),
+  });
+}
 
 /**
  * Writes a binary STL. STL has no unit: slicers read the coordinates as

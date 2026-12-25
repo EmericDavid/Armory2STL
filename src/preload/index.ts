@@ -5,7 +5,7 @@ const api: Armory2StlApi = {
   buildPieces: () => ipcRenderer.invoke(IPC.buildPieces),
   saveDesign: () => ipcRenderer.invoke(IPC.saveDesign),
   openDesign: () => ipcRenderer.invoke(IPC.openDesign),
-  exportStlZip: () => ipcRenderer.invoke(IPC.exportStlZip),
+  exportPrintFiles: () => ipcRenderer.invoke(IPC.exportPrintFiles),
 };
 
 contextBridge.exposeInMainWorld('armory2stl', api);

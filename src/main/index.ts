@@ -1,12 +1,13 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { buildPieces } from '../core/buildPieces';
 import type { Design } from '../core/design';
 import { loadDesign, serializeDesign } from '../core/designFile';
-import { exportStlZip } from '../core/exportStlZip';
+import { exportPrintFiles } from '../core/exportPrintFiles';
 import { createFakeGameDataProvider } from '../gameData/fakeProvider';
 import { IPC, type Armory2StlApi } from '../shared/api';
+import { savePrintFiles } from './savePrintFiles';
 
 // Until the real provider lands (ticket 12), the app shows the synthetic Figure.
 const gameData = createFakeGameDataProvider();
@@ -57,17 +58,40 @@ ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesi
   return { path, pieces: loaded.pieces };
 });
 
-ipcMain.handle(IPC.exportStlZip, async (event) => {
+ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['exportPrintFiles']> => {
   const owner = BrowserWindow.fromWebContents(event.sender);
   const options = {
-    title: 'Export STLs',
+    title: 'Export print files (.zip and .3mf)',
     defaultPath: 'figurine.zip',
     filters: [{ name: 'Zip of STLs', extensions: ['zip'] }],
   };
   const choice = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
   if (choice.canceled || !choice.filePath) return null;
-  await writeFile(choice.filePath, await exportStlZip(design, gameData));
-  return choice.filePath;
+  const stlZip = choice.filePath;
+  const threeMf = `${stlZip.replace(/\.zip$/i, '')}.3mf`;
+  const existingThreeMfStats = await lstat(threeMf).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (existingThreeMfStats) {
+    if (!existingThreeMfStats.isFile()) throw new Error(`The 3MF destination is not a regular file: ${threeMf}`);
+    const confirmation = {
+      type: 'warning' as const,
+      message: 'Replace the existing 3MF?',
+      detail: threeMf,
+      buttons: ['Cancel', 'Replace'],
+      defaultId: 0,
+      cancelId: 0,
+    };
+    const answer = owner
+      ? await dialog.showMessageBox(owner, confirmation)
+      : await dialog.showMessageBox(confirmation);
+    if (answer.response !== 1) return null;
+  }
+
+  const paths = { stlZip, threeMf };
+  await savePrintFiles(paths, await exportPrintFiles(design, gameData), existingThreeMfStats);
+  return paths;
 });
 
 void app.whenReady().then(() => {

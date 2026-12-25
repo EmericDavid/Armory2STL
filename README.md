@@ -6,7 +6,7 @@ The app reads game data on your own machine and never hosts or redistributes any
 
 ## Status
 
-The first end-to-end path works on synthetic data: the app shows a capsule-and-box **Figure** from a fake game data provider, standing on a fixed round, beveled 32 mm **Base**, and **Export STLs** writes a zip holding `Base.stl` and `Figure.stl` in millimetres.
+The first end-to-end path works on synthetic data: the app shows a capsule-and-box **Figure** from a fake game data provider, standing on a fixed round, beveled 32 mm **Base**. **Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
 
 ## Develop
 
@@ -25,9 +25,9 @@ Electron downloads its binary the first time it runs.
 
 ## Layout
 
-- `src/core`: the pipeline. `buildPieces` and `exportStlZip` take a **Design** and a game data provider, and return the printable pieces or the zip. This is the main test seam.
+- `src/core`: the pipeline. `buildPieces` and `exportPrintFiles` take a **Design** and a game data provider, and return the printable pieces or the export files. This is the main test seam.
 - `src/gameData`: the game data provider interface and the fake provider used by tests and early builds.
-- `src/geometry`, `src/export`: solids, manifold-3d loading, the STL writer.
+- `src/geometry`, `src/export`: solids, manifold-3d loading, and the STL and 3MF writers.
 - `src/main`, `src/preload`, `src/renderer`: the Electron main process, the bridge and the grey 3D view.
 
 ## Decisions

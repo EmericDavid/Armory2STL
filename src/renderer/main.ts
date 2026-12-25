@@ -113,7 +113,8 @@ saveButton.addEventListener('click', () => {
 
 exportButton.addEventListener('click', () => {
   void runAction('Exporting…', 'Export failed.', async () => {
-    return savedStatus(await window.armory2stl.exportStlZip());
+    const files = await window.armory2stl.exportPrintFiles();
+    return files ? `Saved ${files.stlZip} and ${files.threeMf}` : '';
   });
 });
 
