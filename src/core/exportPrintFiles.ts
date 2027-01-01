@@ -1,8 +1,12 @@
 import type { GameDataProvider } from '../gameData/provider';
-import { writeStlZip } from '../export/stl';
+import { writeFitTestZip, writeStlZip } from '../export/stl';
 import { writeThreeMf } from '../export/threeMf';
-import { buildPieces } from './buildPieces';
+import { buildFitTest, buildPieces } from './buildPieces';
 import type { Design } from './design';
+
+export async function exportFitTest(clearanceMm: number): Promise<Uint8Array> {
+  return writeFitTestZip(await buildFitTest(clearanceMm));
+}
 
 /** Exports a Design in both formats from the same two printable pieces. */
 export async function exportPrintFiles(

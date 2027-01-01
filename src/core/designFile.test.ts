@@ -10,6 +10,8 @@ const prop = { id: 1, xMm: 8, yMm: -2, rotationDeg: 31, scale: 0.75 };
 const design: Design = {
   character: { raceId: 1, bodyType: 1 },
   base: { sizeId: 'oval-60x35', props: [prop] },
+  placement: { xMm: -3, yMm: 1.25, rotationDeg: 37 },
+  clearanceMm: 0.23,
   printScale: printScaleForHumanMaleHeight(32),
 };
 
@@ -40,6 +42,8 @@ describe('saving, loading and exporting a Design', () => {
 
   it('writes only versioned choices even if the input carries other data', () => {
     const designWithAssets = {
+      ...design,
+      placement: { ...design.placement, mesh: 'synthetic' },
       base: { sizeId: 'oval-60x35' as const, props: [{ ...prop, meshes: ['synthetic'] }] },
       character: { ...design.character, texture: 'synthetic texture' },
       printScale: design.printScale,
@@ -47,7 +51,9 @@ describe('saving, loading and exporting a Design', () => {
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 4,
+      version: 5,
+      placement: design.placement,
+      clearanceMm: 0.23,
       character: { raceId: 1, bodyType: 1 },
       base: { sizeId: 'oval-60x35', props: [prop] },
       printScale: design.printScale,
@@ -110,11 +116,28 @@ describe('saving, loading and exporting a Design', () => {
     },
   );
 
-  it.each([0, 5])('explains why format version %i cannot be opened', async (version) => {
+  it('opens version 4 centred and unrotated with 0.15 mm clearance per side', async () => {
+    const file = JSON.stringify({
+      version: 4, character: design.character, base: design.base, printScale: design.printScale,
+    });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.placement).toEqual({ xMm: 0, yMm: 0, rotationDeg: 0 });
+    expect(loaded.design.clearanceMm).toBe(0.15);
+  });
+
+  it.each([0, 6])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 4.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 5.`);
+  });
+
+  it.each([
+    { clearanceMm: -0.01 }, { clearanceMm: null }, { clearanceMm: 0.51 },
+    { placement: { xMm: 1, yMm: 0 } }, { placement: { ...design.placement, xMm: '0' } },
+  ])('rejects invalid Figure settings %o before building the preview', async (invalid) => {
+    const file = JSON.stringify({ version: 5, ...design, ...invalid });
+    await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/clearance|Figure/);
   });
 
   it.each([

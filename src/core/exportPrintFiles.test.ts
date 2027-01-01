@@ -11,6 +11,8 @@ it('exports the same Base and Figure in a geometry-only 3MF and a zip of STLs', 
     character: { raceId: 1, bodyType: 0 },
     base: { sizeId: null, props: [] },
     printScale: DEFAULT_PRINT_SCALE,
+    placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+    clearanceMm: 0.15,
   };
   const { stlZip, threeMf } = await exportPrintFiles(design, createFakeGameDataProvider());
   const stls = readZip(stlZip);

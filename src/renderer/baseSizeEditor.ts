@@ -2,7 +2,6 @@ import {
   BASE_SIZES,
   findBaseSize,
   fitsBaseSize,
-  suggestBaseSize,
   type BaseSize,
   type BaseSizeId,
 } from '../core/baseSize';
@@ -27,9 +26,9 @@ export function baseSizeEditor(run: RunAction, showBase: (base: Solid) => void) 
 
   let currentSizeId: BaseSizeId | null = null;
   let currentFigure: Solid | undefined;
+  let suggested: BaseSize | undefined;
 
   function renderHint(): void {
-    const suggested: BaseSize | undefined = currentFigure ? suggestBaseSize(currentFigure) : undefined;
     autoOption.textContent = suggested ? `Auto (${suggested.label})` : 'Auto (suggested)';
     select.value = currentSizeId ?? '';
     useSuggestedButton.hidden = currentSizeId === null;
@@ -58,8 +57,9 @@ export function baseSizeEditor(run: RunAction, showBase: (base: Solid) => void) 
     renderHint();
   }
 
-  function showFigure(figure: Solid): void {
+  function showFigure(figure: Solid, suggestion: BaseSize): void {
     currentFigure = figure;
+    suggested = suggestion;
     renderHint();
   }
 

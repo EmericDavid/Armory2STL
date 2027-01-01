@@ -1,18 +1,18 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import type { BaseSizeId } from '../core/baseSize';
-import { buildBase, buildPieces } from '../core/buildPieces';
+import { buildBase, buildPieces, type BuiltPieces } from '../core/buildPieces';
 import type { Prop } from '../core/design';
 import { loadDesign } from '../core/designFile';
-import { exportPrintFiles } from '../core/exportPrintFiles';
+import { exportFitTest, exportPrintFiles } from '../core/exportPrintFiles';
 import { createLocalGameDataProvider } from '../gameData/localProvider';
 import type { GameDataProvider } from '../gameData/provider';
 
 const operations = {
-  buildPieces, loadDesign, exportPrintFiles,
+  buildPieces, loadDesign, exportPrintFiles, exportFitTest,
   buildBase: (
-    { sizeId, props, printScale }: { sizeId: BaseSizeId; props: Prop[]; printScale: number },
+    { sizeId, props, printScale, socket }: { sizeId: BaseSizeId; props: Prop[]; printScale: number; socket: BuiltPieces['socket'] },
     data: GameDataProvider,
-  ) => buildBase(sizeId, props, data, printScale),
+  ) => buildBase(sizeId, props, data, printScale, socket),
   searchProps: ({ query, start }: { query: string; start: number }, data: GameDataProvider) =>
     data.searchProps(query, start),
 };

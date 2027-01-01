@@ -1,11 +1,12 @@
 import { DEFAULT_BASE_SIZE_ID, findBaseSize, type BaseSizeId } from './baseSize';
 import type { GameDataProvider } from '../gameData/provider';
-import type { PrintPieces } from '../geometry/solid';
-import { buildPieces } from './buildPieces';
-import type { Design, Prop } from './design';
+import { buildPieces, type BuiltPieces } from './buildPieces';
+import { CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, type Design, type Placement, type Prop } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 
 /**
+ * Version 5 adds Figure placement and clearance. Earlier versions open
+ * centred, unrotated and with 0.15 mm clearance per side.
  * Version 4 adds base.sizeId (a standard Base preset ID, or null for the
  * automatic suggestion). Version 3 adds printScale. Version 2 added base.props.
  * Version 1 had only version and character, so older files open with the
@@ -17,14 +18,16 @@ import { DEFAULT_PRINT_SCALE } from './printScale';
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 4;
+const VERSION = 5;
 
-export function serializeDesign({ character: { raceId, bodyType }, base, printScale }: Design): string {
+export function serializeDesign({ character: { raceId, bodyType }, base, printScale, placement, clearanceMm }: Design): string {
   const choices = {
     version: VERSION,
     character: { raceId, bodyType },
     base: readBase(base),
     printScale: readPrintScale(printScale),
+    placement: readPlacement(placement),
+    clearanceMm: readClearance(clearanceMm),
   };
   return `${JSON.stringify(choices, null, 2)}\n`;
 }
@@ -44,6 +47,24 @@ export function readPrintScale(value: unknown): number {
   return value;
 }
 
+function placementOf(value: unknown, message: string): Placement {
+  if (!isRecord(value) || !finite(value.xMm) || !finite(value.yMm) || !finite(value.rotationDeg)) {
+    throw new Error(message);
+  }
+  return { xMm: value.xMm, yMm: value.yMm, rotationDeg: value.rotationDeg };
+}
+
+export function readPlacement(value: unknown): Placement {
+  return placementOf(value, 'The Figure needs an X and Y position and a rotation.');
+}
+
+export function readClearance(value: unknown): number {
+  if (!finite(value) || value < 0 || value > MAX_CLEARANCE_MM) {
+    throw new Error(`Plug clearance must be between 0 and ${MAX_CLEARANCE_MM} mm per side.`);
+  }
+  return value;
+}
+
 export function readBaseSizeId(value: unknown): BaseSizeId | null {
   if (value === null) return null;
   if (typeof value === 'string') {
@@ -57,12 +78,11 @@ export function readBaseProps(value: unknown): Prop[] {
   if (!Array.isArray(value)) throw new Error('The Base needs a list of Props.');
   return value.map((entry, index): Prop => {
     if (!isRecord(entry)) throw new Error(`Invalid Prop at position ${index + 1}.`);
-    const { id, xMm, yMm, rotationDeg, scale } = entry;
+    const { id, scale } = entry;
     if (!finite(id) || !Number.isSafeInteger(id) || id < 1) throw new Error('A Prop ID must be a positive integer.');
-    if (!finite(xMm) || !finite(yMm) || !finite(rotationDeg) || !finite(scale) || scale <= 0) {
-      throw new Error(`Prop ID ${id} needs a position, rotation and positive scale.`);
-    }
-    return { id, xMm, yMm, rotationDeg, scale };
+    const message = `Prop ID ${id} needs a position, rotation and positive scale.`;
+    if (!finite(scale) || scale <= 0) throw new Error(message);
+    return { id, ...placementOf(entry, message), scale };
   });
 }
 
@@ -108,13 +128,15 @@ function readDesign(json: string): Design {
     base = readBase(document.base);
   }
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
-  return { character: { raceId, bodyType }, base, printScale };
+  const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement);
+  const clearanceMm = document.version < 5 ? DEFAULT_CLEARANCE_MM : readClearance(document.clearanceMm);
+  return { character: { raceId, bodyType }, base, printScale, placement, clearanceMm };
 }
 
 /** Loads the choices and builds their preview, surfacing missing game data before the Design is opened. */
 export async function loadDesign(json: string, gameData: GameDataProvider): Promise<{
   design: Design;
-  pieces: PrintPieces;
+  pieces: BuiltPieces;
 }> {
   const design = readDesign(json);
   const pieces = await buildPieces(design, gameData);

@@ -98,6 +98,22 @@
           <p id="base-size-hint"></p>
         </section>
         <section>
+          <h2>Figure on the Base</h2>
+          <form id="figure-placement">
+            <div class="grid">
+              <label>X (mm)<input type="number" step="any" id="figure-x" required /></label>
+              <label>Y (mm)<input type="number" step="any" id="figure-y" required /></label>
+              <label>Rotation (°)<input type="number" step="any" id="figure-rotation" required /></label>
+              <label>Clearance (mm/side)<input type="number" step="any" min="0" id="clearance" required /></label>
+            </div>
+            <p>Measure X and Y from the centre. Print a Fit Test to check the Plug and Socket before printing the Figure.</p>
+            <div class="row">
+              <button class="primary">Apply changes</button>
+              <button id="fit-test">Export Fit Test</button>
+            </div>
+          </form>
+        </section>
+        <section>
           <div class="row">
             <h2>Base Props</h2>
             <button id="choose">Choose folder</button>

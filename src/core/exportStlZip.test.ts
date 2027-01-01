@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { BASE_SIZES } from './baseSize';
 import { BASE, type Design } from './design';
 import { exportStlZip } from './exportStlZip';
+import { exportFitTest } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
 import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
 import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
@@ -11,6 +12,8 @@ const humanMale: Design = {
   character: { raceId: 1, bodyType: 0 },
   base: { sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
+  placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+  clearanceMm: 0.15,
 };
 
 describe('exporting a Design as a zip of STLs', () => {
@@ -58,6 +61,31 @@ describe('exporting a Design as a zip of STLs', () => {
     expectSingleSolid(readBinaryStl(entries.get(name)!));
   });
 
+  it('rejects a Socket that would break through the bevel of the chosen Base', { timeout: 15_000 }, async () => {
+    const design: Design = {
+      ...humanMale, base: { sizeId: 'round-25', props: [] },
+      placement: { xMm: 8, yMm: 0, rotationDeg: 0 },
+    };
+    const exportFiles = exportStlZip(design, createFakeGameDataProvider());
+    await expect(exportFiles.then(() => 'exported')).rejects.toThrow(/Socket.*larger Base/);
+  });
+
+  it('places the Figure and its keyed Plug over a matching Socket with clearance on every wall', { timeout: 15_000 }, async () => {
+    const design = { ...humanMale, placement: { xMm: 4, yMm: -2, rotationDeg: 90 }, clearanceMm: 0.27 };
+    const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
+    const figure = readBinaryStl(files.get('Figure.stl')!);
+    const base = readBinaryStl(files.get('Base.stl')!);
+    expectSingleSolid(figure);
+    expectSingleSolid(base);
+    // The shoulders now span Y and the feet centre (0, -1.34) rotates to (1.34, 0).
+    expect(bounds(figure).max[1]).toBeCloseTo(11.25, 0);
+    expect(bounds(figure).min[1]).toBeCloseTo(-15.25, 0);
+    const plug = pointsAt(figure, bounds(figure).min[2]);
+    expect(centre(plug)[0]).toBeCloseTo(5.34, 1);
+    expect(centre(plug)[1]).toBeCloseTo(-2, 1);
+    expectKeyedFit(figure, base, 0.27);
+  });
+
   it('writes both pieces in millimetres, the Figure standing on the Base', () => {
     const base = bounds(readBinaryStl(entries.get('Base.stl')!));
     const figure = bounds(readBinaryStl(entries.get('Figure.stl')!));
@@ -68,8 +96,8 @@ describe('exporting a Design as a zip of STLs', () => {
     expect(base.min[2]).toBeCloseTo(0, 3);
 
     // The spec's default Print Scale prints a human male about 54 mm tall.
-    expect(figure.max[2] - figure.min[2]).toBeCloseTo(54, 0);
-    expect(figure.min[2]).toBeCloseTo(base.max[2], 3);
+    expect(figure.max[2] - base.max[2]).toBeCloseTo(54, 0);
+    expectKeyedFit(readBinaryStl(entries.get('Figure.stl')!), readBinaryStl(entries.get('Base.stl')!), 0.15);
     for (const axis of [0, 1]) {
       expect(figure.min[axis]).toBeGreaterThan(base.min[axis]!);
       expect(figure.max[axis]).toBeLessThan(base.max[axis]!);
@@ -94,7 +122,7 @@ describe('exporting a Design as a zip of STLs', () => {
     const files = readZip(await exportStlZip({ ...humanMale, printScale }, createFakeGameDataProvider()));
     const base = bounds(readBinaryStl(files.get('Base.stl')!));
     const figure = bounds(readBinaryStl(files.get('Figure.stl')!));
-    expect(figure.max[2] - figure.min[2]).toBeCloseTo(expectedHeightMm, 0);
+    expect(figure.max[2] - base.max[2]).toBeCloseTo(expectedHeightMm, 0);
     expect(base.max[0] - base.min[0]).toBeCloseTo(expectedBaseMm, 1);
     expect(base.max[1] - base.min[1]).toBeCloseTo(expectedBaseMm, 1);
   });
@@ -141,7 +169,8 @@ describe('exporting a Design as a zip of STLs', () => {
       for (let i = 0; i < topVertices.length; i += 3) {
         const u = Math.abs(topVertices[i]!);
         const v = Math.abs(topVertices[i + 1]!);
-        if (Math.hypot(u, v) < 1e-3) continue;
+        // Exclude the central Socket rim, well inside even the smallest Base.
+        if (Math.hypot(u, v) < 6) continue;
         topRimCount++;
         let t = Math.atan2(rx * v, ry * u);
         for (let step = 0; step < 8; step++) {
@@ -185,7 +214,58 @@ describe('exporting a Design as a zip of STLs', () => {
   });
 });
 
+it.each([[0.15, 25], [0.5, 32]])('sizes the automatic Base for a Socket with %f mm clearance', async (clearanceMm, width) => {
+  const design = {
+    ...humanMale, printScale: 5, placement: { xMm: 7.5, yMm: 0, rotationDeg: 0 }, clearanceMm,
+  };
+  const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
+  const base = readBinaryStl(files.get('Base.stl')!);
+  expect(bounds(base).max[0] - bounds(base).min[0]).toBeCloseTo(width);
+  expectKeyedFit(readBinaryStl(files.get('Figure.stl')!), base, clearanceMm);
+});
+
+it('anchors the Plug under a sole when the feet are farther apart than the Plug spans', { timeout: 15_000 }, async () => {
+  const gameData = createFakeGameDataProvider();
+  const wide = await gameData.assembleCharacter(humanMale.character);
+  for (const { positions } of wide.meshes) {
+    for (let i = 0; i < positions.length; i += 3) positions[i] = positions[i]! * 8;
+  }
+  const files = readZip(await exportStlZip({ ...humanMale, printScale: 10 }, {
+    ...gameData, async assembleCharacter() { return wide; },
+  }));
+  const figure = readBinaryStl(files.get('Figure.stl')!);
+  expectSingleSolid(figure);
+  const [x] = centre(pointsAt(figure, bounds(figure).min[2]));
+  // The soles span 4 to 15.2 mm either side of the origin.
+  expect(Math.abs(x)).toBeCloseTo(9.6, 1);
+  expectKeyedFit(figure, readBinaryStl(files.get('Base.stl')!), 0.15);
+});
+
+it.each([0, 0.15, 0.32, 0.5])('exports a small Fit Test with %f mm clearance per side', async (clearance) => {
+  const files = readZip(await exportFitTest(clearance));
+  expect([...files.keys()].sort()).toEqual(['Plug.stl', 'Socket.stl']);
+  const plug = readBinaryStl(files.get('Plug.stl')!);
+  const socket = readBinaryStl(files.get('Socket.stl')!);
+  for (const piece of [plug, socket]) {
+    expectSingleSolid(piece);
+    const { min, max } = bounds(piece);
+    expect(min[2]).toBe(0);
+    expect(max[0] - min[0]).toBeLessThanOrEqual(12);
+    expect(max[1] - min[1]).toBeLessThanOrEqual(10);
+  }
+  // Both pieces print flat. Flip the 2 mm grip onto the Socket to test assembly.
+  plug.vertices = plug.vertices.map((c, i) => [c, -c, 6 - c][i % 3]!);
+  expectKeyedFit(plug, socket, clearance);
+});
+
 describe('solidifying Game Model parts for export', () => {
+  it('rejects a Prop blocking the Socket opening in the Base', { timeout: 15_000 }, async () => {
+    const prop = { id: 1, xMm: 0, yMm: -1, rotationDeg: 0, scale: 1.5 };
+    const design: Design = { ...humanMale, base: { sizeId: 'round-32', props: [prop] } };
+    const exportFiles = exportStlZip(design, createFakeGameDataProvider());
+    await expect(exportFiles.then(() => 'exported')).rejects.toThrow(/Prop.*Socket/);
+  });
+
   it('fills a cavity when the Base seals the opening of an upside-down crate', async () => {
     const data = createFakeGameDataProvider();
     const crate = await data.loadProp(1);
@@ -230,8 +310,9 @@ describe('solidifying Game Model parts for export', () => {
     const figure = await exportFigure([box(0), box(0.1)]);
     expectSingleSolid(figure);
     // At default Print Scale the union measures 8.02 x 5.35 x 5.35 mm before thickening.
-    expect(volume(figure)).toBeGreaterThan(225);
-    expect(volume(figure)).toBeLessThan(275);
+    // Exclude the 45 mm³ Plug below the soles.
+    expect(volume(figure) - 45).toBeGreaterThan(225);
+    expect(volume(figure) - 45).toBeLessThan(275);
   });
 
   it('gives a zero-thickness card a printable wall even between voxel planes', async () => {
@@ -239,7 +320,8 @@ describe('solidifying Game Model parts for export', () => {
       -0.1, 0.002, 0, 0.1, 0.002, 0, 0.1, 0.002, 0.2, -0.1, 0.002, 0.2,
     ], [0, 1, 2, 0, 2, 3]);
     const figure = await exportFigure([card]);
-    const { min, max } = bounds(figure);
+    const abovePlug = figure.vertices.filter((_, i, v) => v[i - i % 3 + 2]! > BASE.height + 1);
+    const { min, max } = bounds({ vertices: abovePlug, triangles: [] });
     expectSingleSolid(figure);
     // Three 0.1 mm voxels through the sheet at print size.
     expect(max[1] - min[1]).toBeCloseTo(0.3, 1);
@@ -250,6 +332,44 @@ describe('solidifying Game Model parts for export', () => {
     await expect(exportFigure([sheet(0), sheet(0.2)])).rejects.toThrow(/disconnected/i);
   });
 });
+
+type Point = [number, number];
+
+function pointsAt({ vertices }: StlMesh, height: number): Point[] {
+  const points: Point[] = [];
+  for (let i = 0; i < vertices.length; i += 3) {
+    if (Math.abs(vertices[i + 2]! - height) < 0.0001) points.push([vertices[i]!, vertices[i + 1]!]);
+  }
+  return points;
+}
+
+function centre(points: Point[]): Point {
+  const midpoint = (values: number[]) => (Math.min(...values) + Math.max(...values)) / 2;
+  return [midpoint(points.map(([x]) => x)), midpoint(points.map(([, y]) => y))];
+}
+
+function expectKeyedFit(figure: StlMesh, base: StlMesh, clearance: number): void {
+  const bottom = bounds(figure).min[2];
+  const floor = Math.min(...base.vertices.filter((z, i) => i % 3 === 2 && z > 0));
+  expect(floor).toBeLessThan(bottom);
+  expect(bottom).toBeLessThan(bounds(base).max[2]);
+  const plug = pointsAt(figure, bottom);
+  const socket = pointsAt(base, floor);
+  expect(plug).toHaveLength(5);
+  expect(socket).toHaveLength(5);
+  const [cx, cy] = centre(plug);
+  const angle = ([x, y]: Point) => Math.atan2(y - cy, x - cx);
+  socket.sort((a, b) => angle(a) - angle(b));
+  // Signed perpendicular distance from the closest Plug corner to each Socket wall.
+  const gaps = (corners: Point[]) => socket.map(([x, y], i) => {
+    const [u, v] = socket[(i + 1) % socket.length]!;
+    return Math.min(...corners.map(([a, b]) =>
+      ((u - x) * (b - y) - (v - y) * (a - x)) / Math.hypot(u - x, v - y)));
+  });
+  for (const gap of gaps(plug)) expect(gap).toBeCloseTo(clearance, 4);
+  expect(Math.min(...gaps(plug.map(([x, y]) => [cx - (y - cy), cy + (x - cx)])))).toBeLessThan(0);
+  expect(Math.min(...gaps(plug.map(([x, y]) => [2 * cx - x, 2 * cy - y])))).toBeLessThan(0);
+}
 
 function expectSingleSolid(piece: StlMesh): void {
   expect(isWatertight(piece)).toBe(true);

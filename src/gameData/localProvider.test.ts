@@ -49,6 +49,8 @@ describe.skipIf(!install)('local retail game data', () => {
       character: { raceId: 1, bodyType: 0 },
       base: { sizeId: 'round-32', props: [prop] },
       printScale: DEFAULT_PRINT_SCALE,
+      placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+      clearanceMm: 0.15,
     }, gameData);
     const base = readBinaryStl(readZip(files).get('Base.stl')!);
     expect(bounds(base).max[2]).toBeGreaterThan(4);

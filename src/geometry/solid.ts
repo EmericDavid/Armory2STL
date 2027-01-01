@@ -15,8 +15,13 @@ export interface PrintPieces {
   figure: Solid;
 }
 
-/** Bounding-box dimensions of a Solid, in millimetres. */
-export function solidSizeMm({ positions }: Solid): { width: number; depth: number; height: number } {
+export interface FitTestPieces {
+  plug: Solid;
+  socket: Solid;
+}
+
+/** Bounding-box dimensions in millimetres. Supply the standing surface to exclude the Plug from height. */
+export function solidSizeMm({ positions }: Solid, surfaceZ?: number): { width: number; depth: number; height: number } {
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -35,5 +40,5 @@ export function solidSizeMm({ positions }: Solid): { width: number; depth: numbe
     if (z > maxZ) maxZ = z;
   }
   if (!Number.isFinite(minX)) return { width: 0, depth: 0, height: 0 };
-  return { width: maxX - minX, depth: maxY - minY, height: maxZ - minZ };
+  return { width: maxX - minX, depth: maxY - minY, height: maxZ - (surfaceZ ?? minZ) };
 }

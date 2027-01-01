@@ -10,6 +10,14 @@ The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**
 
 **Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
 
+## Fit the Figure to the Base
+
+Under **Figure on the Base**, enter X and Y offsets from the Base centre and a rotation in degrees, then click **Apply changes**. The Plug sits under the feet. Its clipped corner matches the Socket in the Base. If the Socket reaches the bevel, move the Figure inward or choose a larger Base. Figure height is measured from the top of the Base.
+
+Clearance starts at 0.15 mm per side. **Export Fit Test** applies pending Figure changes and saves a zip of `Plug.stl` and `Socket.stl`. Print both flat, then turn the Plug over and align the clipped corners. Increase the clearance for a looser fit or decrease it for a tighter fit (0 to 0.5 mm per side). The app remembers your last clearance adjustment on this computer.
+
+Design version 5 saves placement and clearance. Opening a Design restores its own settings without changing your printer preference. Versions 1 through 4 open centred with zero rotation and 0.15 mm clearance per side.
+
 ## Place Props
 
 The app looks for a retail install in the Windows Program Files folders. Use **Choose folder** to select your World of Warcraft folder or its `_retail_` subfolder. A plain Base still works without the game.

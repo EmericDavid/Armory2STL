@@ -1,22 +1,27 @@
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
-import { DEFAULT_BASE_SIZE_ID, suggestBaseSize, type BaseSizeId } from '../core/baseSize';
-import type { Design } from '../core/design';
-import { readBaseProps, readBaseSizeId, readPrintScale, serializeDesign } from '../core/designFile';
+import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { DEFAULT_BASE_SIZE_ID, type BaseSizeId } from '../core/baseSize';
+import type { BuiltPieces } from '../core/buildPieces';
+import { CENTRED, DEFAULT_CLEARANCE_MM, type Design } from '../core/design';
+import { readBaseProps, readBaseSizeId, readClearance, readPlacement, readPrintScale, serializeDesign } from '../core/designFile';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { findRetailInstall } from '../gameData/localProvider';
 import { IPC, type Armory2StlApi } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
 import { runGeometry, useInstall } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
+import { loadClearance, saveClearance } from './settings';
 
 let design: Design = {
   character: { raceId: 1, bodyType: 0 },
   base: { sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
+  placement: CENTRED,
+  clearanceMm: DEFAULT_CLEARANCE_MM,
 };
 let suggestedBaseSizeId: BaseSizeId = DEFAULT_BASE_SIZE_ID;
+let socket: BuiltPieces['socket'];
 let install: string | undefined;
 const designFilters = [{ name: 'Design JSON', extensions: ['json'] }];
 
@@ -26,10 +31,18 @@ function effectiveBaseSizeId(sizeId: BaseSizeId | null = design.base.sizeId): Ba
 
 function runBuildBase(base: Design['base']) {
   return runGeometry('buildBase', {
+    socket,
     sizeId: effectiveBaseSizeId(base.sizeId),
     props: base.props,
     printScale: design.printScale,
   });
+}
+
+function acceptPieces(next: Design, pieces: BuiltPieces) {
+  suggestedBaseSizeId = pieces.suggested.id;
+  socket = pieces.socket;
+  design = next;
+  return { base: pieces.base, figure: pieces.figure, suggested: pieces.suggested };
 }
 
 async function updateBase(base: Design['base']) {
@@ -60,16 +73,19 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-ipcMain.handle(IPC.buildPieces, async (): ReturnType<Armory2StlApi['buildPieces']> => {
-  const pieces = await runGeometry('buildPieces', design);
-  suggestedBaseSizeId = suggestBaseSize(pieces.figure).id;
+function preview(next: Design, built: BuiltPieces) {
   return {
-    pieces,
-    baseSizeId: design.base.sizeId,
-    props: design.base.props,
-    printScale: design.printScale,
-    install,
+    pieces: acceptPieces(next, built),
+    baseSizeId: next.base.sizeId,
+    props: next.base.props,
+    printScale: next.printScale,
+    placement: next.placement,
+    clearanceMm: next.clearanceMm,
   };
+}
+
+ipcMain.handle(IPC.buildPieces, async (): ReturnType<Armory2StlApi['buildPieces']> => {
+  return { ...preview(design, await runGeometry('buildPieces', design)), install };
 });
 
 ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['chooseInstall']> => {
@@ -105,20 +121,26 @@ ipcMain.handle(IPC.setBaseSize, (_event, value: unknown): ReturnType<Armory2StlA
 ipcMain.handle(IPC.setPrintScale, async (_event, value: unknown): ReturnType<Armory2StlApi['setPrintScale']> => {
   const printScale = readPrintScale(value);
   const next = { ...design, printScale };
-  const pieces = await runGeometry('buildPieces', next);
-  suggestedBaseSizeId = suggestBaseSize(pieces.figure).id;
-  design = next;
-  return pieces;
+  return acceptPieces(next, await runGeometry('buildPieces', next));
 });
+
+ipcMain.handle(IPC.setFigure, async (_event, position: unknown, clearance: unknown): ReturnType<Armory2StlApi['setFigure']> => {
+  const next = { ...design, placement: readPlacement(position), clearanceMm: readClearance(clearance) };
+  const built = await runGeometry('buildPieces', next);
+  if (next.clearanceMm !== design.clearanceMm) await saveClearance(next.clearanceMm);
+  return acceptPieces(next, built);
+});
+
+async function savePath(owner: BrowserWindow | null, options: SaveDialogOptions): Promise<string | null> {
+  const choice = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+  return choice.canceled || !choice.filePath ? null : choice.filePath;
+}
 
 ipcMain.handle(IPC.saveDesign, async (event): ReturnType<Armory2StlApi['saveDesign']> => {
   const owner = BrowserWindow.fromWebContents(event.sender);
-  const options = { title: 'Save Design', defaultPath: 'figurine.json', filters: designFilters };
-  const choice = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
-  if (choice.canceled || !choice.filePath) return null;
-
-  await writeFile(choice.filePath, serializeDesign(design), 'utf8');
-  return choice.filePath;
+  const path = await savePath(owner, { title: 'Save Design', defaultPath: 'figurine.json', filters: designFilters });
+  if (path) await writeFile(path, serializeDesign(design), 'utf8');
+  return path;
 });
 
 ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesign']> => {
@@ -129,15 +151,19 @@ ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesi
   if (choice.canceled || !path) return null;
 
   const loaded = await runGeometry('loadDesign', await readFile(path, 'utf8'));
-  design = loaded.design;
-  suggestedBaseSizeId = suggestBaseSize(loaded.pieces.figure).id;
-  return {
-    path,
-    pieces: loaded.pieces,
-    baseSizeId: design.base.sizeId,
-    props: design.base.props,
-    printScale: design.printScale,
+  return { path, ...preview(loaded.design, loaded.pieces) };
+});
+
+ipcMain.handle(IPC.exportFitTest, async (event): ReturnType<Armory2StlApi['exportFitTest']> => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  const options = {
+    title: 'Export Fit Test',
+    defaultPath: `fit-test-${design.clearanceMm}mm.zip`,
+    filters: [{ name: 'Zip of STLs', extensions: ['zip'] }],
   };
+  const path = await savePath(owner, options);
+  if (path) await writeFile(path, await runGeometry('exportFitTest', design.clearanceMm));
+  return path;
 });
 
 ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['exportPrintFiles']> => {
@@ -147,9 +173,8 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
     defaultPath: 'figurine.zip',
     filters: [{ name: 'Zip of STLs', extensions: ['zip'] }],
   };
-  const choice = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
-  if (choice.canceled || !choice.filePath) return null;
-  const stlZip = choice.filePath;
+  const stlZip = await savePath(owner, options);
+  if (!stlZip) return null;
   const threeMf = `${stlZip.replace(/\.zip$/i, '')}.3mf`;
   const existingThreeMfStats = await lstat(threeMf).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -177,6 +202,7 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
 });
 
 void app.whenReady().then(async () => {
+  design.clearanceMm = await loadClearance();
   install = await findRetailInstall();
   useInstall(install);
   const window = createWindow();

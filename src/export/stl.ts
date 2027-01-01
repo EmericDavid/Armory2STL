@@ -1,8 +1,15 @@
 import { zipSync } from 'fflate';
-import type { PrintPieces, Solid } from '../geometry/solid';
+import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 
 const HEADER_BYTES = 80;
 const TRIANGLE_BYTES = 50;
+
+export function writeFitTestZip({ plug, socket }: FitTestPieces): Uint8Array {
+  return zipSync({
+    'Plug.stl': writeBinaryStl(plug, 'Plug'),
+    'Socket.stl': writeBinaryStl(socket, 'Socket'),
+  });
+}
 
 export function writeStlZip({ base, figure }: PrintPieces): Uint8Array {
   return zipSync({

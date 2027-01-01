@@ -15,18 +15,28 @@ export interface Design {
   };
   /** Print Scale in millimetres per game yard; one ratio applies to every Figure. */
   printScale: number;
+  placement: Placement;
+  /** Space between the Plug and each Socket wall in millimetres. */
+  clearanceMm: number;
 }
 
 /** Shared vertical profile of every standard Base, in millimetres. */
 export const BASE = BASE_PROFILE;
 
-/** One placement of a Prop, centred on the Base in mm, rotated about Z. */
-export interface Prop {
-  /** FileDataID of the M2. */
-  id: number;
+/** Millimetres from the Base centre, after rotation about Z. */
+export interface Placement {
   xMm: number;
   yMm: number;
   rotationDeg: number;
+}
+
+export const CENTRED: Placement = { xMm: 0, yMm: 0, rotationDeg: 0 };
+export const DEFAULT_CLEARANCE_MM = 0.15;
+export const MAX_CLEARANCE_MM = 0.5;
+
+export interface Prop extends Placement {
+  /** FileDataID of the M2. */
+  id: number;
   /** Multiplier on the Design's Print Scale. */
   scale: number;
 }

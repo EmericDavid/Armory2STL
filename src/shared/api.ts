@@ -1,13 +1,16 @@
 import type { BaseSizeId } from '../core/baseSize';
-import type { Prop } from '../core/design';
+import type { Placement, Prop } from '../core/design';
 import type { PropSearch } from '../gameData/provider';
-import type { PrintPieces, Solid } from '../geometry/solid';
+import type { PreviewPieces } from '../core/buildPieces';
+import type { Solid } from '../geometry/solid';
 
 interface Preview {
-  pieces: PrintPieces;
+  pieces: PreviewPieces;
   baseSizeId: BaseSizeId | null;
   props: Prop[];
   printScale: number;
+  placement: Placement;
+  clearanceMm: number;
 }
 
 export interface ExportPaths {
@@ -25,7 +28,9 @@ export interface Armory2StlApi {
   /** Sets the Base size override (or null for automatic suggestion) and returns the rebuilt Base. */
   setBaseSize(sizeId: BaseSizeId | null): Promise<Solid>;
   /** Updates the Design's Print Scale and returns rebuilt pieces. */
-  setPrintScale(printScale: number): Promise<PrintPieces>;
+  setPrintScale(printScale: number): Promise<PreviewPieces>;
+  setFigure(placement: Placement, clearanceMm: number): Promise<PreviewPieces>;
+  exportFitTest(): Promise<string | null>;
   /** Saves the current Design to a JSON file, or returns null on cancel. */
   saveDesign(): Promise<string | null>;
   /** Opens a Design and returns its preview, or returns null on cancel. */
@@ -44,6 +49,8 @@ export const IPC = {
   setProps: 'props:set',
   setBaseSize: 'base-size:set',
   setPrintScale: 'print-scale:set',
+  setFigure: 'figure:set',
+  exportFitTest: 'export:fit-test',
   saveDesign: 'design:save',
   openDesign: 'design:open',
   exportPrintFiles: 'export:print-files',

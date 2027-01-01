@@ -26,6 +26,35 @@ export interface BaseSize {
 
 /** Shared vertical profile of every standard Base, in millimetres. */
 export const BASE_PROFILE = { height: 4, bevel: 1 } as const;
+export const BASE_SEGMENTS = 96;
+
+/** Sample the rim once per vertex for the mesh and the Socket containment check. */
+export function baseRim(size: BaseSize) {
+  const rx = size.widthMm / 2;
+  const ry = size.depthMm / 2;
+  return Array.from({ length: BASE_SEGMENTS }, (_, i) => {
+    const theta = (2 * Math.PI * i) / BASE_SEGMENTS;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const ox = rx * cos;
+    const oy = ry * sin;
+    // Inward offset along the ellipse normal keeps the bevel 45 degrees all around.
+    const nx = ry * cos;
+    const ny = rx * sin;
+    const nLen = Math.hypot(nx, ny);
+    const tx = Math.fround(ox - BASE_PROFILE.bevel * (nx / nLen));
+    const ty = Math.fround(oy - BASE_PROFILE.bevel * (ny / nLen));
+    return { ox, oy, tx, ty };
+  });
+}
+
+/** The top is convex. Every Socket corner must be strictly inside every rim edge. */
+export function fitsSocket(rim: ReturnType<typeof baseRim>, socket: [number, number][]): boolean {
+  return rim.every(({ tx, ty }, i) => {
+    const next = rim[(i + 1) % rim.length]!;
+    return socket.every(([x, y]) => (next.tx - tx) * (y - ty) > (next.ty - ty) * (x - tx));
+  });
+}
 
 /** Fallback Base size for legacy Designs saved before Base size selection existed. */
 export const DEFAULT_BASE_SIZE_ID: BaseSizeId = 'round-32';
@@ -110,9 +139,9 @@ export function fitsBaseSize(figure: Pick<Solid, 'positions'>, size: BaseSize): 
  * Suggests the smallest standard Base (by area) whose flat top fits the
  * Figure's XY footprint. Falls back to the largest standard Base when none fits.
  */
-export function suggestBaseSize(figure: Pick<Solid, 'positions'>): BaseSize {
+export function suggestBaseSize(figure: Pick<Solid, 'positions'>, socket: [number, number][] = []): BaseSize {
   for (const size of BASE_SIZES_BY_AREA) {
-    if (fitsBaseSize(figure, size)) return size;
+    if (fitsBaseSize(figure, size) && fitsSocket(baseRim(size), socket)) return size;
   }
   return BASE_SIZES_BY_AREA[BASE_SIZES_BY_AREA.length - 1]!;
 }

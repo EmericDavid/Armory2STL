@@ -1,3 +1,5 @@
+import { BASE } from '../core/design';
+import type { PreviewPieces } from '../core/buildPieces';
 import {
   formatScaleRatio,
   humanMaleHeightMm,
@@ -11,7 +13,7 @@ function formatMm(value: number): string {
   return `${value.toFixed(1)} mm`;
 }
 
-export function printScaleEditor(run: RunAction, showPieces: (pieces: PrintPieces) => void) {
+export function printScaleEditor(run: RunAction, showPieces: (pieces: PreviewPieces) => void) {
   const figureReadout = document.getElementById('figure-height')!;
   const baseReadout = document.getElementById('base-size')!;
   const presetsContainer = document.getElementById('scale-presets')!;
@@ -62,7 +64,7 @@ export function printScaleEditor(run: RunAction, showPieces: (pieces: PrintPiece
   }
 
   function showReadouts({ base, figure }: PrintPieces): void {
-    const figureSize = solidSizeMm(figure);
+    const figureSize = solidSizeMm(figure, BASE.height);
     const baseSize = solidSizeMm(base);
     figureReadout.textContent = formatMm(figureSize.height);
     baseReadout.textContent = `${baseSize.width.toFixed(1)} × ${baseSize.depth.toFixed(1)} mm`;

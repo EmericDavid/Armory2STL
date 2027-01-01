@@ -1,32 +1,51 @@
-import type { Manifold, ManifoldToplevel } from 'manifold-3d';
-import { findBaseSize, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
+import type { Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
+import { BASE_SEGMENTS, baseRim, findBaseSize, fitsSocket, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
 import { BASE, type Design, type Prop } from './design';
+import { attachPlug, contactProfile, cutSocket, PLUG_PROFILE, socketProfile } from './plug';
 import { exteriorOf, hasCoincidentVertices, loadManifold } from '../geometry/manifold';
-import type { PrintPieces, Solid } from '../geometry/solid';
+import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify, VOXEL_MM } from '../geometry/solidify';
 import type { GameDataProvider } from '../gameData/provider';
 
-const BASE_SEGMENTS = 96;
+export interface PreviewPieces extends PrintPieces {
+  suggested: BaseSize;
+}
+
+export interface BuiltPieces extends PreviewPieces {
+  /** Reuse the opening when only the Base changes, without remeshing the Figure. */
+  socket: SimplePolygon;
+}
 
 /**
  * Turns a Design into its two printable pieces, in millimetres, Z up: the
  * Base resting on z = 0, centred on the origin, and the Figure standing on
  * its top.
  */
-export async function buildPieces(design: Design, gameData: GameDataProvider): Promise<PrintPieces> {
+export async function buildPieces(design: Design, gameData: GameDataProvider): Promise<BuiltPieces> {
   const wasm = await loadManifold();
   const gameModel = await gameData.assembleCharacter(design.character);
   const figure = solidify(wasm, gameModel.meshes, design.printScale);
-  let standing: Manifold;
+  const { placement, clearanceMm } = design;
+  let figureSolid: Solid;
+  let socket: SimplePolygon;
   try {
-    standing = figure.translate(0, 0, BASE.height - figure.boundingBox().min[2]);
+    const plug = contactProfile(wasm, figure, placement);
+    socket = socketProfile(wasm, plug, clearanceMm);
+    const rotated = figure.rotate(0, 0, placement.rotationDeg);
+    const standing = rotated.translate(placement.xMm, placement.yMm, BASE.height - figure.boundingBox().min[2]);
+    rotated.delete();
+    try {
+      figureSolid = toSolid(attachPlug(wasm, standing, plug), 'Figure');
+    } finally {
+      standing.delete();
+    }
   } finally {
     figure.delete();
   }
-  const figureSolid = toSolid(standing, 'Figure');
-  const sizeId = design.base.sizeId ?? suggestBaseSize(figureSolid).id;
-  const base = await buildBase(sizeId, design.base.props, gameData, design.printScale);
-  return { base, figure: figureSolid };
+  const suggested = suggestBaseSize(figureSolid, socket);
+  const sizeId = design.base.sizeId ?? suggested.id;
+  const base = await buildBase(sizeId, design.base.props, gameData, design.printScale, socket);
+  return { base, figure: figureSolid, socket, suggested };
 }
 
 export async function buildBase(
@@ -34,13 +53,14 @@ export async function buildBase(
   props: Prop[],
   gameData: GameDataProvider,
   printScale: number,
+  socket: SimplePolygon,
 ): Promise<Solid> {
   const size = findBaseSize(sizeId);
   if (!size) throw new Error(`Unknown Base size: ${sizeId}.`);
   const wasm = await loadManifold();
   const { Manifold } = wasm;
   const { height } = BASE;
-  const baseSolid = createBaseSolid(wasm, size);
+  const baseSolid = createBaseSolid(wasm, size, socket);
   const parts = [baseSolid];
   try {
     for (const prop of props) {
@@ -55,17 +75,50 @@ export async function buildBase(
       centred.delete();
       solid.delete();
     }
-    return toSolid(Manifold.union(parts), 'Base');
+    const fused = Manifold.union(parts);
+    try {
+      return toSolid(cutSocket(wasm, fused, socket), 'Base');
+    } finally {
+      fused.delete();
+    }
   } finally {
     for (const part of parts) part.delete();
   }
 }
 
+/** Use the same key and cut as the figurine, on two small, flat-backed blocks. */
+export async function buildFitTest(clearanceMm: number): Promise<FitTestPieces> {
+  const wasm = await loadManifold();
+  const gripHeight = 2;
+  const block = wasm.Manifold.cube([12, 8, BASE.height], true);
+  const base = block.translate(0, 0, BASE.height / 2);
+  block.delete();
+  const handle = wasm.Manifold.cube([10, 6, gripHeight], true);
+  const grip = handle.translate(0, 0, BASE.height + gripHeight / 2);
+  handle.delete();
+  try {
+    const keyed = attachPlug(wasm, grip, PLUG_PROFILE);
+    const flipped = keyed.rotate(180, 0, 0);
+    keyed.delete();
+    const printable = flipped.translate(0, 0, BASE.height + gripHeight);
+    flipped.delete();
+    return {
+      plug: toSolid(printable, 'Plug'),
+      socket: toSolid(cutSocket(wasm, base, socketProfile(wasm, PLUG_PROFILE, clearanceMm)), 'Socket'),
+    };
+  } finally {
+    grip.delete();
+    base.delete();
+  }
+}
+
 /** Builds a beveled round or oval Base resting on z = 0, centred on the origin. */
-function createBaseSolid(wasm: ManifoldToplevel, size: BaseSize): Manifold {
+function createBaseSolid(wasm: ManifoldToplevel, size: BaseSize, socket: SimplePolygon): Manifold {
   const { height, bevel } = BASE;
-  const rx = size.widthMm / 2;
-  const ry = size.depthMm / 2;
+  const rim = baseRim(size);
+  if (!fitsSocket(rim, socket)) {
+    throw new Error('The Socket crosses the rim. Move the Figure inward or choose a larger Base.');
+  }
   const bottomStart = 2;
   const shoulderStart = bottomStart + BASE_SEGMENTS;
   const topStart = shoulderStart + BASE_SEGMENTS;
@@ -80,18 +133,7 @@ function createBaseSolid(wasm: ManifoldToplevel, size: BaseSize): Manifold {
   vertProperties[5] = height;
 
   for (let i = 0; i < BASE_SEGMENTS; i++) {
-    const theta = (2 * Math.PI * i) / BASE_SEGMENTS;
-    const cos = Math.cos(theta);
-    const sin = Math.sin(theta);
-    const ox = rx * cos;
-    const oy = ry * sin;
-
-    // Inward offset along the ellipse normal keeps the bevel 45 degrees all around.
-    const nx = ry * cos;
-    const ny = rx * sin;
-    const nLen = Math.hypot(nx, ny);
-    const tx = ox - bevel * (nx / nLen);
-    const ty = oy - bevel * (ny / nLen);
+    const { ox, oy, tx, ty } = rim[i]!;
 
     const b = (bottomStart + i) * 3;
     vertProperties[b] = ox;
@@ -132,7 +174,7 @@ function createBaseSolid(wasm: ManifoldToplevel, size: BaseSize): Manifold {
 }
 
 /** Copies a manifold into a Solid and frees it. */
-function toSolid(manifold: Manifold, name: 'Base' | 'Figure'): Solid {
+function toSolid(manifold: Manifold, name: 'Base' | 'Figure' | 'Plug' | 'Socket'): Solid {
   try {
     const parts = manifold.decompose();
     for (const part of parts) part.delete();
