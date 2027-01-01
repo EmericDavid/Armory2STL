@@ -1,5 +1,4 @@
 import type { CrossSection, Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
-import { VOXEL_MM } from '../geometry/solidify';
 import { BASE, type Placement } from './design';
 
 // One clipped corner keys the 7 × 3.5 mm Plug even against a half turn.
@@ -8,6 +7,7 @@ export const PLUG_PROFILE: SimplePolygon = [
 ];
 const DEPTH_MM = 2;
 const FLOOR_GAP_MM = 0.2;
+const OVERLAP_MM = 0.2;
 
 function underContact(key: CrossSection, contact: CrossSection): CrossSection {
   const centreOn = (section: CrossSection) => {
@@ -33,8 +33,8 @@ function underContact(key: CrossSection, contact: CrossSection): CrossSection {
 }
 
 /** Centre the Plug across the soles, independent of the Figure's upper body and origin. */
-export function contactProfile(wasm: ManifoldToplevel, figure: Manifold, placement: Placement): SimplePolygon {
-  const contact = figure.slice(figure.boundingBox().min[2] + VOXEL_MM);
+export function contactProfile(wasm: ManifoldToplevel, figure: Manifold, placement: Placement, voxelMm: number): SimplePolygon {
+  const contact = figure.slice(figure.boundingBox().min[2] + voxelMm);
   const key = new wasm.CrossSection(PLUG_PROFILE);
   let local: CrossSection;
   try {
@@ -65,7 +65,7 @@ export function socketProfile(wasm: ManifoldToplevel, plug: SimplePolygon, clear
 
 function prism(wasm: ManifoldToplevel, outline: SimplePolygon, depth: number): Manifold {
   // Extend into the soles for a solid union, or through the Base top for a clean opening.
-  const shape = wasm.Manifold.extrude(outline, depth + 2 * VOXEL_MM);
+  const shape = wasm.Manifold.extrude(outline, depth + OVERLAP_MM);
   const placed = shape.translate(0, 0, BASE.height - depth);
   shape.delete();
   return placed;

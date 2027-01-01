@@ -12,6 +12,7 @@ const design: Design = {
   base: { sizeId: 'oval-60x35', props: [prop] },
   placement: { xMm: -3, yMm: 1.25, rotationDeg: 37 },
   clearanceMm: 0.23,
+  remesh: { voxelMm: 0.075, smoothing: true },
   printScale: printScaleForHumanMaleHeight(32),
 };
 
@@ -51,9 +52,10 @@ describe('saving, loading and exporting a Design', () => {
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 5,
+      version: 6,
       placement: design.placement,
       clearanceMm: 0.23,
+      remesh: { voxelMm: 0.075, smoothing: true },
       character: { raceId: 1, bodyType: 1 },
       base: { sizeId: 'oval-60x35', props: [prop] },
       printScale: design.printScale,
@@ -125,12 +127,28 @@ describe('saving, loading and exporting a Design', () => {
     expect(loaded.design.clearanceMm).toBe(0.15);
   });
 
-  it.each([0, 6])('explains why format version %i cannot be opened', async (version) => {
+  it('opens version 5 at 0.1 mm with smoothing off', async () => {
+    const file = JSON.stringify({
+      version: 5, character: design.character, base: design.base, printScale: design.printScale,
+      placement: design.placement, clearanceMm: design.clearanceMm,
+    });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design).toEqual({ ...design, remesh: { voxelMm: 0.1, smoothing: false } });
+  });
+
+  it.each([0, 7])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 5.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 6.`);
   });
+
+  it.each([undefined, { voxelMm: 0.01, smoothing: false }, { voxelMm: 0.1, smoothing: 'false' }])(
+    'rejects invalid remesh settings %o before building the preview', async (remesh) => {
+      const file = JSON.stringify({ ...design, version: 6, remesh });
+      await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/detail|smoothing/i);
+    },
+  );
 
   it.each([
     { clearanceMm: -0.01 }, { clearanceMm: null }, { clearanceMm: 0.51 },

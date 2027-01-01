@@ -6,9 +6,15 @@ The app reads game data on your own machine and never hosts or redistributes any
 
 ## Status
 
-The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**. The fake game data provider supplies overlapping body parts, open shoulder guards and a zero-thickness cape. A worker remeshes them into one solid at 0.1 mm detail. The grey view shows the geometry that will print.
+The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**. The fake game data provider supplies overlapping body parts, open shoulder guards and a zero-thickness cape. A separate process remeshes them into one solid at the default 0.1 mm detail. The grey view shows the geometry that will print.
 
-**Export print files** writes a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
+**Export print files** shows progress while it prepares and saves a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
+
+## Set surface detail
+
+Under **Surface settings**, choose 0.1 mm, 0.075 mm or 0.05 mm and click **Apply**. Finer detail takes longer and uses more memory. Enable **Smooth surfaces** to round facets before remeshing. If solidifying fails, try 0.1 mm or reduce the Print Scale.
+
+Design version 6 saves detail and smoothing. Versions 1 through 5 open at 0.1 mm with smoothing off. The app remembers your last detail adjustment for a new Design on this computer.
 
 ## Fit the Figure to the Base
 
@@ -16,7 +22,7 @@ Under **Figure on the Base**, enter X and Y offsets from the Base centre and a r
 
 Clearance starts at 0.15 mm per side. **Export Fit Test** applies pending Figure changes and saves a zip of `Plug.stl` and `Socket.stl`. Print both flat, then turn the Plug over and align the clipped corners. Increase the clearance for a looser fit or decrease it for a tighter fit (0 to 0.5 mm per side). The app remembers your last clearance adjustment on this computer.
 
-Design version 5 saves placement and clearance. Opening a Design restores its own settings without changing your printer preference. Versions 1 through 4 open centred with zero rotation and 0.15 mm clearance per side.
+Design versions 5 and later save placement and clearance. Opening a Design restores its own settings without changing your printer preference. Versions 1 through 4 open centred with zero rotation and 0.15 mm clearance per side.
 
 ## Place Props
 

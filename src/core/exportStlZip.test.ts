@@ -4,6 +4,7 @@ import { BASE, type Design } from './design';
 import { exportStlZip } from './exportStlZip';
 import { exportFitTest } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
+import { DEFAULT_REMESH } from './remeshSettings';
 import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
 import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
@@ -14,6 +15,7 @@ const humanMale: Design = {
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
   clearanceMm: 0.15,
+  remesh: DEFAULT_REMESH,
 };
 
 describe('exporting a Design as a zip of STLs', () => {
@@ -329,7 +331,7 @@ describe('solidifying Game Model parts for export', () => {
 
   it('refuses to export unrelated islands as one Figure', async () => {
     const sheet = (z: number) => rigidPart([0, 0, z, 0.1, 0, z, 0, 0.1, z], [0, 1, 2]);
-    await expect(exportFigure([sheet(0), sheet(0.2)])).rejects.toThrow(/disconnected/i);
+    await expect(exportFigure([sheet(0), sheet(0.2)])).rejects.toThrow(/disconnected.*coarser Detail/);
   });
 });
 

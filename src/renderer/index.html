@@ -53,6 +53,12 @@
       button.preset span { font-size: 12px; color: #d6dae6; line-height: 1.3; }
       button.preset .cons { color: #f0d0c8; }
       #custom-scale .row { align-items: flex-end; }
+      #smooth-surface { width: auto; margin: 0 4px 0 0; vertical-align: middle; }
+      #export-dialog { width: min(440px, calc(100% - 32px)); padding: 18px; border: 1px solid #44454c;
+        border-radius: 8px; background: #222328; color: #e8e8ea; }
+      #export-dialog::backdrop { background: #0008; }
+      #export-dialog form { display: flex; justify-content: flex-end; margin-top: 16px; }
+      #export-progress { width: 100%; }
     </style>
   </head>
   <body>
@@ -86,6 +92,18 @@
               <button class="primary">Apply</button>
             </div>
             <p id="scale-hint"></p>
+          </form>
+        </section>
+        <section>
+          <h2>Surface settings</h2>
+          <form id="remesh-settings">
+            <label for="voxel-detail">Detail</label>
+            <select id="voxel-detail"></select>
+            <p>Finer detail uses more memory and takes longer to export.</p>
+            <div class="row">
+              <label><input id="smooth-surface" type="checkbox" /> Smooth surfaces</label>
+              <button class="primary">Apply</button>
+            </div>
           </form>
         </section>
         <section>
@@ -158,6 +176,14 @@
         </section>
       </fieldset>
     </aside>
+    <dialog id="export-dialog" aria-labelledby="export-title">
+      <h2 id="export-title">Export print files</h2>
+      <p id="export-status" role="status"></p>
+      <progress id="export-progress" aria-label="Export progress"></progress>
+      <form method="dialog">
+        <button id="close-export" autofocus>Close</button>
+      </form>
+    </dialog>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

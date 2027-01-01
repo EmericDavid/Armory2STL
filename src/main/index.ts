@@ -4,14 +4,15 @@ import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, type SaveD
 import { DEFAULT_BASE_SIZE_ID, type BaseSizeId } from '../core/baseSize';
 import type { BuiltPieces } from '../core/buildPieces';
 import { CENTRED, DEFAULT_CLEARANCE_MM, type Design } from '../core/design';
-import { readBaseProps, readBaseSizeId, readClearance, readPlacement, readPrintScale, serializeDesign } from '../core/designFile';
+import { readBaseProps, readBaseSizeId, readClearance, readPlacement, readPrintScale, readRemeshSettings, serializeDesign } from '../core/designFile';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
+import { DEFAULT_REMESH } from '../core/remeshSettings';
 import { findRetailInstall } from '../gameData/localProvider';
-import { IPC, type Armory2StlApi } from '../shared/api';
+import { IPC, type Armory2StlApi, type ExportStage } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
 import { runGeometry, useInstall } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
-import { loadClearance, saveClearance } from './settings';
+import { loadClearance, loadDetail, saveClearance, saveDetail } from './settings';
 
 let design: Design = {
   character: { raceId: 1, bodyType: 0 },
@@ -19,6 +20,7 @@ let design: Design = {
   printScale: DEFAULT_PRINT_SCALE,
   placement: CENTRED,
   clearanceMm: DEFAULT_CLEARANCE_MM,
+  remesh: { ...DEFAULT_REMESH },
 };
 let suggestedBaseSizeId: BaseSizeId = DEFAULT_BASE_SIZE_ID;
 let socket: BuiltPieces['socket'];
@@ -35,6 +37,7 @@ function runBuildBase(base: Design['base']) {
     sizeId: effectiveBaseSizeId(base.sizeId),
     props: base.props,
     printScale: design.printScale,
+    remesh: design.remesh,
   });
 }
 
@@ -81,11 +84,20 @@ function preview(next: Design, built: BuiltPieces) {
     printScale: next.printScale,
     placement: next.placement,
     clearanceMm: next.clearanceMm,
+    remesh: next.remesh,
   };
 }
 
 ipcMain.handle(IPC.buildPieces, async (): ReturnType<Armory2StlApi['buildPieces']> => {
-  return { ...preview(design, await runGeometry('buildPieces', design)), install };
+  try {
+    return { ...preview(design, await runGeometry('buildPieces', design)), install };
+  } catch (error) {
+    if (design.remesh.voxelMm === DEFAULT_REMESH.voxelMm) throw error;
+    const next = { ...design, remesh: { ...design.remesh, voxelMm: DEFAULT_REMESH.voxelMm } };
+    const built = await runGeometry('buildPieces', next).catch(() => { throw error; });
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ...preview(next, built), install, warning: `Using ${next.remesh.voxelMm} mm detail. ${reason}` };
+  }
 });
 
 ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['chooseInstall']> => {
@@ -128,6 +140,13 @@ ipcMain.handle(IPC.setFigure, async (_event, position: unknown, clearance: unkno
   const next = { ...design, placement: readPlacement(position), clearanceMm: readClearance(clearance) };
   const built = await runGeometry('buildPieces', next);
   if (next.clearanceMm !== design.clearanceMm) await saveClearance(next.clearanceMm);
+  return acceptPieces(next, built);
+});
+
+ipcMain.handle(IPC.setRemeshSettings, async (_event, value: unknown): ReturnType<Armory2StlApi['setRemeshSettings']> => {
+  const next = { ...design, remesh: readRemeshSettings(value) };
+  const built = await runGeometry('buildPieces', next);
+  if (next.remesh.voxelMm !== design.remesh.voxelMm) await saveDetail(next.remesh.voxelMm);
   return acceptPieces(next, built);
 });
 
@@ -197,12 +216,18 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
   }
 
   const paths = { stlZip, threeMf };
-  await savePrintFiles(paths, await runGeometry('exportPrintFiles', design), existingThreeMfStats);
+  const reportStage = (stage: ExportStage) => {
+    if (!event.sender.isDestroyed()) event.sender.send(IPC.exportStage, stage);
+  };
+  const files = await runGeometry('exportPrintFiles', design, reportStage);
+  reportStage('saving');
+  await savePrintFiles(paths, files, existingThreeMfStats);
   return paths;
 });
 
 void app.whenReady().then(async () => {
-  design.clearanceMm = await loadClearance();
+  const [clearanceMm, voxelMm] = await Promise.all([loadClearance(), loadDetail()]);
+  design = { ...design, clearanceMm, remesh: { ...DEFAULT_REMESH, voxelMm } };
   install = await findRetailInstall();
   useInstall(install);
   const window = createWindow();

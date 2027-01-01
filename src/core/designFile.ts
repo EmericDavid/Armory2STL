@@ -3,8 +3,10 @@ import type { GameDataProvider } from '../gameData/provider';
 import { buildPieces, type BuiltPieces } from './buildPieces';
 import { CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, type Design, type Placement, type Prop } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
+import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSettings';
 
 /**
+ * Version 6 adds voxel detail and smoothing. Older files use 0.1 mm with smoothing off.
  * Version 5 adds Figure placement and clearance. Earlier versions open
  * centred, unrotated and with 0.15 mm clearance per side.
  * Version 4 adds base.sizeId (a standard Base preset ID, or null for the
@@ -18,9 +20,9 @@ import { DEFAULT_PRINT_SCALE } from './printScale';
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 5;
+const VERSION = 6;
 
-export function serializeDesign({ character: { raceId, bodyType }, base, printScale, placement, clearanceMm }: Design): string {
+export function serializeDesign({ character: { raceId, bodyType }, base, printScale, placement, clearanceMm, remesh }: Design): string {
   const choices = {
     version: VERSION,
     character: { raceId, bodyType },
@@ -28,8 +30,16 @@ export function serializeDesign({ character: { raceId, bodyType }, base, printSc
     printScale: readPrintScale(printScale),
     placement: readPlacement(placement),
     clearanceMm: readClearance(clearanceMm),
+    remesh: readRemeshSettings(remesh),
   };
   return `${JSON.stringify(choices, null, 2)}\n`;
+}
+
+export function readRemeshSettings(value: unknown): RemeshSettings {
+  if (!isRecord(value) || typeof value.smoothing !== 'boolean') {
+    throw new Error('The Design needs detail and a smoothing choice.');
+  }
+  return { voxelMm: readDetailMm(value.voxelMm), smoothing: value.smoothing };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -130,7 +140,8 @@ function readDesign(json: string): Design {
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
   const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement);
   const clearanceMm = document.version < 5 ? DEFAULT_CLEARANCE_MM : readClearance(document.clearanceMm);
-  return { character: { raceId, bodyType }, base, printScale, placement, clearanceMm };
+  const remesh = document.version < 6 ? { ...DEFAULT_REMESH } : readRemeshSettings(document.remesh);
+  return { character: { raceId, bodyType }, base, printScale, placement, clearanceMm, remesh };
 }
 
 /** Loads the choices and builds their preview, surfacing missing game data before the Design is opened. */

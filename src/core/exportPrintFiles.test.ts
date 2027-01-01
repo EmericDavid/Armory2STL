@@ -1,19 +1,64 @@
 import { DOMParser } from '@xmldom/xmldom';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { Design } from './design';
 import { exportPrintFiles } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE } from './printScale';
-import { createFakeGameDataProvider } from '../gameData/fakeProvider';
+import { DEFAULT_REMESH } from './remeshSettings';
+import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, volume } from '../testSupport/printFiles';
 
-it('exports the same Base and Figure in a geometry-only 3MF and a zip of STLs', { timeout: 15_000 }, async () => {
-  const design: Design = {
-    character: { raceId: 1, bodyType: 0 },
-    base: { sizeId: null, props: [] },
-    printScale: DEFAULT_PRINT_SCALE,
-    placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
-    clearanceMm: 0.15,
+const design: Design = {
+  character: { raceId: 1, bodyType: 0 },
+  base: { sizeId: null, props: [] },
+  printScale: DEFAULT_PRINT_SCALE,
+  placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+  clearanceMm: 0.15,
+  remesh: DEFAULT_REMESH,
+};
+
+it('rounds the exported Figure only while smoothing is enabled', { timeout: 30_000 }, async () => {
+  // An octahedron is a coarse approximation of a sphere with eight flat faces.
+  const mesh = rigidPart(
+    [0.28, 0, 0.28, 0, 0.28, 0.28, -0.28, 0, 0.28, 0, -0.28, 0.28, 0, 0, 0.56, 0, 0, 0],
+    [4, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 5, 1, 0, 5, 2, 1, 5, 3, 2, 5, 0, 3],
+  );
+  const gameData = {
+    ...createFakeGameDataProvider(),
+    assembleCharacter: async () => ({ meshes: [mesh], skeleton: [], animations: [], attachments: [] }),
   };
+  const exportFigure = async (choice: Design) =>
+    readZip((await exportPrintFiles(choice, gameData)).stlZip).get('Figure.stl')!;
+
+  const original = await exportFigure(design);
+  const smoothed = await exportFigure({ ...design, remesh: { ...design.remesh, smoothing: true } });
+  const restored = await exportFigure({ ...design, remesh: { ...design.remesh, smoothing: false } });
+
+  expect(isWatertight(readBinaryStl(smoothed))).toBe(true);
+  expect(volume(readBinaryStl(smoothed))).toBeGreaterThan(volume(readBinaryStl(original)) + 1);
+  expect(Buffer.compare(restored, original)).toBe(0);
+});
+
+it('explains when a voxel grid exceeds the memory limit and can export again at coarser detail', { timeout: 15_000 }, async () => {
+  const gameData = createFakeGameDataProvider();
+  const memory = vi.spyOn(process, 'availableMemory').mockReturnValue(900_000_000);
+  try {
+    const fine: Design = { ...design, remesh: { ...design.remesh, voxelMm: 0.075 } };
+    await expect(exportPrintFiles(fine, gameData)).rejects.toThrow(/memory limit.*coarser Detail/);
+    const recovered = await exportPrintFiles(design, gameData);
+    expect(isWatertight(readBinaryStl(readZip(recovered.stlZip).get('Figure.stl')!))).toBe(true);
+  } finally {
+    memory.mockRestore();
+  }
+});
+
+it('explains a failed solidify and suggests coarser detail', async () => {
+  const gameData = createFakeGameDataProvider();
+  const empty = { meshes: [], skeleton: [], animations: [], attachments: [] };
+  const exportFiles = exportPrintFiles(design, { ...gameData, assembleCharacter: async () => empty });
+  await expect(exportFiles).rejects.toThrow(/Could not solidify.*no triangles.*coarser Detail/);
+});
+
+it('exports the same Base and Figure in a geometry-only 3MF and a zip of STLs', { timeout: 15_000 }, async () => {
   const { stlZip, threeMf } = await exportPrintFiles(design, createFakeGameDataProvider());
   const stls = readZip(stlZip);
   expect([...stls.keys()].sort()).toEqual(['Base.stl', 'Figure.stl']);

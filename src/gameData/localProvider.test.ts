@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { exportStlZip } from '../core/exportStlZip';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
+import { DEFAULT_REMESH } from '../core/remeshSettings';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount } from '../testSupport/printFiles';
 import { createLocalGameDataProvider, findRetailInstall } from './localProvider';
 
@@ -51,6 +52,7 @@ describe.skipIf(!install)('local retail game data', () => {
       printScale: DEFAULT_PRINT_SCALE,
       placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
       clearanceMm: 0.15,
+      remesh: DEFAULT_REMESH,
     }, gameData);
     const base = readBinaryStl(readZip(files).get('Base.stl')!);
     expect(bounds(base).max[2]).toBeGreaterThan(4);

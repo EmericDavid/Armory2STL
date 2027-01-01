@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { PrintPieces, Solid } from '../geometry/solid';
 import type { PreviewPieces } from '../core/buildPieces';
-import type { Armory2StlApi } from '../shared/api';
+import type { Armory2StlApi, ExportStage } from '../shared/api';
 import { baseSizeEditor } from './baseSizeEditor';
 import { figureEditor } from './figureEditor';
 import { printScaleEditor } from './printScaleEditor';
 import { propEditor } from './propEditor';
+import { remeshEditor } from './remeshEditor';
 
 declare global {
   interface Window {
@@ -81,6 +82,7 @@ function updateBase(base: Solid): void {
 const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces));
 const baseEditor = baseSizeEditor(runAction, updateBase);
 const figure = figureEditor(runAction, showPieces);
+const surface = remeshEditor(runAction, showPieces);
 const editor = propEditor(scene, controls, runAction, updateBase);
 
 function showPieces(pieces: PreviewPieces): void {
@@ -133,6 +135,7 @@ openButton.addEventListener('click', () => {
     scaleEditor.showPrintScale(opened.printScale);
     baseEditor.showBaseSize(opened.baseSizeId);
     figure.show(opened.placement, opened.clearanceMm);
+    surface.show(opened.remesh);
     editor.showProps(opened.props);
     return `Opened ${opened.path}`;
   });
@@ -144,10 +147,45 @@ saveButton.addEventListener('click', () => {
   });
 });
 
+const stages = {
+  figure: 'Solidifying the Figure',
+  base: 'Building the Base',
+  stl: 'Preparing the STL zip',
+  '3mf': 'Preparing the 3MF',
+  saving: 'Writing the print files',
+} satisfies Record<ExportStage, string>;
+const exportSteps = Object.keys(stages);
+const exportDialog = document.querySelector<HTMLDialogElement>('#export-dialog')!;
+const exportProgress = document.querySelector<HTMLProgressElement>('#export-progress')!;
+const exportStatus = document.getElementById('export-status')!;
+const closeExport = document.querySelector<HTMLButtonElement>('#close-export')!;
+exportDialog.addEventListener('cancel', (event) => {
+  if (closeExport.disabled) event.preventDefault();
+});
 exportButton.addEventListener('click', () => {
-  void runAction('Exporting…', 'Export failed.', async () => {
-    const files = await window.armory2stl.exportPrintFiles();
-    return files ? `Saved ${files.stlZip} and ${files.threeMf}` : '';
+  void runAction('Choose where to save the print files…', 'Export failed.', async () => {
+    const unsubscribe = window.armory2stl.onExportStage((stage) => {
+      exportProgress.max = exportSteps.length;
+      exportProgress.value = exportSteps.indexOf(stage);
+      exportProgress.hidden = false;
+      closeExport.disabled = true;
+      exportStatus.textContent = `${stages[stage]} (${exportProgress.value + 1} of ${exportProgress.max})…`;
+      if (!exportDialog.open) exportDialog.showModal();
+    });
+    try {
+      const files = await window.armory2stl.exportPrintFiles();
+      if (exportDialog.open) exportDialog.close();
+      return files ? `Saved ${files.stlZip} and ${files.threeMf}` : '';
+    } catch (error) {
+      exportStatus.textContent = `Export failed. ${messageOf(error)}`;
+      exportProgress.hidden = true;
+      closeExport.disabled = false;
+      if (!exportDialog.open) exportDialog.showModal();
+      closeExport.focus();
+      return '';
+    } finally {
+      unsubscribe();
+    }
   });
 });
 
@@ -157,7 +195,8 @@ await runAction('Building the Figure…', 'Could not build the Figure.', async (
   scaleEditor.showPrintScale(current.printScale);
   baseEditor.showBaseSize(current.baseSizeId);
   figure.show(current.placement, current.clearanceMm);
+  surface.show(current.remesh);
   editor.showInstall(current.install);
   editor.showProps(current.props);
-  return '';
+  return current.warning ?? '';
 });

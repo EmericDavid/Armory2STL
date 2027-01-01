@@ -2,9 +2,10 @@ import type { Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
 import { BASE_SEGMENTS, baseRim, findBaseSize, fitsSocket, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
 import { BASE, type Design, type Prop } from './design';
 import { attachPlug, contactProfile, cutSocket, PLUG_PROFILE, socketProfile } from './plug';
+import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
-import { solidify, VOXEL_MM } from '../geometry/solidify';
+import { solidify } from '../geometry/solidify';
 import type { GameDataProvider } from '../gameData/provider';
 
 export interface PreviewPieces extends PrintPieces {
@@ -16,20 +17,31 @@ export interface BuiltPieces extends PreviewPieces {
   socket: SimplePolygon;
 }
 
+export interface BaseBuild extends Pick<Design, 'printScale' | 'remesh'> {
+  sizeId: BaseSizeId;
+  props: Prop[];
+  socket: SimplePolygon;
+}
+
+export type PieceStage = 'figure' | 'base';
+
 /**
  * Turns a Design into its two printable pieces, in millimetres, Z up: the
  * Base resting on z = 0, centred on the origin, and the Figure standing on
  * its top.
  */
-export async function buildPieces(design: Design, gameData: GameDataProvider): Promise<BuiltPieces> {
+export async function buildPieces(
+  design: Design, gameData: GameDataProvider, onStage?: (stage: PieceStage) => void,
+): Promise<BuiltPieces> {
+  onStage?.('figure');
   const wasm = await loadManifold();
   const gameModel = await gameData.assembleCharacter(design.character);
-  const figure = solidify(wasm, gameModel.meshes, design.printScale);
-  const { placement, clearanceMm } = design;
+  const { placement, clearanceMm, printScale, remesh } = design;
+  const figure = solidify(wasm, gameModel.meshes, printScale, remesh);
   let figureSolid: Solid;
   let socket: SimplePolygon;
   try {
-    const plug = contactProfile(wasm, figure, placement);
+    const plug = contactProfile(wasm, figure, placement, remesh.voxelMm);
     socket = socketProfile(wasm, plug, clearanceMm);
     const rotated = figure.rotate(0, 0, placement.rotationDeg);
     const standing = rotated.translate(placement.xMm, placement.yMm, BASE.height - figure.boundingBox().min[2]);
@@ -44,16 +56,14 @@ export async function buildPieces(design: Design, gameData: GameDataProvider): P
   }
   const suggested = suggestBaseSize(figureSolid, socket);
   const sizeId = design.base.sizeId ?? suggested.id;
-  const base = await buildBase(sizeId, design.base.props, gameData, design.printScale, socket);
+  onStage?.('base');
+  const base = await buildBase({ sizeId, props: design.base.props, printScale, remesh, socket }, gameData);
   return { base, figure: figureSolid, socket, suggested };
 }
 
 export async function buildBase(
-  sizeId: BaseSizeId,
-  props: Prop[],
+  { sizeId, props, printScale, remesh, socket }: BaseBuild,
   gameData: GameDataProvider,
-  printScale: number,
-  socket: SimplePolygon,
 ): Promise<Solid> {
   const size = findBaseSize(sizeId);
   if (!size) throw new Error(`Unknown Base size: ${sizeId}.`);
@@ -65,12 +75,12 @@ export async function buildBase(
   try {
     for (const prop of props) {
       const gameModel = await gameData.loadProp(prop.id);
-      const solid = solidify(wasm, gameModel.meshes, printScale * prop.scale);
+      const solid = solidify(wasm, gameModel.meshes, printScale * prop.scale, remesh);
       const { min, max } = solid.boundingBox();
       const centred = solid.translate(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]);
       const rotated = centred.rotate(0, 0, prop.rotationDeg);
       // Sink the lowest point two voxels into the top so contact has positive volume.
-      parts.push(rotated.translate(prop.xMm, prop.yMm, height - 2 * VOXEL_MM));
+      parts.push(rotated.translate(prop.xMm, prop.yMm, height - 2 * remesh.voxelMm));
       rotated.delete();
       centred.delete();
       solid.delete();
@@ -179,11 +189,13 @@ function toSolid(manifold: Manifold, name: 'Base' | 'Figure' | 'Plug' | 'Socket'
     const parts = manifold.decompose();
     for (const part of parts) part.delete();
     if (parts.length !== 1 || manifold.volume() <= 0) {
-      throw new Error(`The ${name} is empty or has disconnected parts. Check that the parts touch.`);
+      const guidance = name === 'Figure' ? ` ${COARSER_DETAIL}` : '';
+      throw new Error(`The ${name} is empty or has disconnected parts. Check that the parts touch.${guidance}`);
     }
     const solid = exteriorOf(manifold);
     if (hasCoincidentVertices(solid.positions)) {
-      throw new Error(`The ${name} has touching edges. Try a different scale.`);
+      const guidance = name === 'Figure' ? COARSER_DETAIL : 'Try a different scale.';
+      throw new Error(`The ${name} has touching edges. ${guidance}`);
     }
     return solid;
   } finally {

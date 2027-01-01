@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, type Armory2StlApi } from '../shared/api';
+import { IPC, type Armory2StlApi, type ExportStage } from '../shared/api';
 
 const api: Armory2StlApi = {
   buildPieces: () => ipcRenderer.invoke(IPC.buildPieces),
@@ -9,10 +9,16 @@ const api: Armory2StlApi = {
   setBaseSize: (sizeId) => ipcRenderer.invoke(IPC.setBaseSize, sizeId),
   setPrintScale: (printScale) => ipcRenderer.invoke(IPC.setPrintScale, printScale),
   setFigure: (placement, clearanceMm) => ipcRenderer.invoke(IPC.setFigure, placement, clearanceMm),
+  setRemeshSettings: (settings) => ipcRenderer.invoke(IPC.setRemeshSettings, settings),
   exportFitTest: () => ipcRenderer.invoke(IPC.exportFitTest),
   saveDesign: () => ipcRenderer.invoke(IPC.saveDesign),
   openDesign: () => ipcRenderer.invoke(IPC.openDesign),
   exportPrintFiles: () => ipcRenderer.invoke(IPC.exportPrintFiles),
+  onExportStage: (listener) => {
+    const handle = (_event: Electron.IpcRendererEvent, stage: ExportStage) => listener(stage);
+    ipcRenderer.on(IPC.exportStage, handle);
+    return () => { ipcRenderer.off(IPC.exportStage, handle); };
+  },
 };
 
 contextBridge.exposeInMainWorld('armory2stl', api);

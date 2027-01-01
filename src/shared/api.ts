@@ -1,5 +1,7 @@
 import type { BaseSizeId } from '../core/baseSize';
 import type { Placement, Prop } from '../core/design';
+import type { ExportBuildStage } from '../core/exportPrintFiles';
+import type { RemeshSettings } from '../core/remeshSettings';
 import type { PropSearch } from '../gameData/provider';
 import type { PreviewPieces } from '../core/buildPieces';
 import type { Solid } from '../geometry/solid';
@@ -11,7 +13,10 @@ interface Preview {
   printScale: number;
   placement: Placement;
   clearanceMm: number;
+  remesh: RemeshSettings;
 }
+
+export type ExportStage = ExportBuildStage | 'saving';
 
 export interface ExportPaths {
   stlZip: string;
@@ -21,7 +26,7 @@ export interface ExportPaths {
 /** What the preload exposes to the renderer as `window.armory2stl`. */
 export interface Armory2StlApi {
   /** Builds the Base and Figure of the current Design, in millimetres. */
-  buildPieces(): Promise<Preview & { install?: string }>;
+  buildPieces(): Promise<Preview & { install?: string; warning?: string }>;
   chooseInstall(): Promise<{ folder: string; base?: Solid } | null>;
   searchProps(query: string, start: number): Promise<PropSearch>;
   setProps(props: Prop[]): Promise<Solid>;
@@ -30,6 +35,7 @@ export interface Armory2StlApi {
   /** Updates the Design's Print Scale and returns rebuilt pieces. */
   setPrintScale(printScale: number): Promise<PreviewPieces>;
   setFigure(placement: Placement, clearanceMm: number): Promise<PreviewPieces>;
+  setRemeshSettings(settings: RemeshSettings): Promise<PreviewPieces>;
   exportFitTest(): Promise<string | null>;
   /** Saves the current Design to a JSON file, or returns null on cancel. */
   saveDesign(): Promise<string | null>;
@@ -40,6 +46,7 @@ export interface Armory2StlApi {
    * Resolves to both saved paths, or null when the user cancels.
    */
   exportPrintFiles(): Promise<ExportPaths | null>;
+  onExportStage(listener: (stage: ExportStage) => void): () => void;
 }
 
 export const IPC = {
@@ -50,8 +57,10 @@ export const IPC = {
   setBaseSize: 'base-size:set',
   setPrintScale: 'print-scale:set',
   setFigure: 'figure:set',
+  setRemeshSettings: 'remesh:set',
   exportFitTest: 'export:fit-test',
   saveDesign: 'design:save',
   openDesign: 'design:open',
   exportPrintFiles: 'export:print-files',
+  exportStage: 'export:stage',
 } as const;

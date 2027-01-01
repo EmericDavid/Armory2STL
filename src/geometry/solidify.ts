@@ -1,34 +1,50 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { Box3, Triangle, Vector3 } from 'three';
+import { COARSER_DETAIL, type RemeshSettings } from '../core/remeshSettings';
 import type { GameModelMesh } from '../gameData/provider';
 import { hasCoincidentVertices, positionsOf } from './manifold';
 import { marchingCubes, type VoxelGrid } from './marchingCubes';
+import { smoothMesh } from './smoothMesh';
 
-export const VOXEL_MM = 0.1;
 // Offset both sides so a sheet still spans three samples at the default detail.
 const RADIUS = 1.5;
 const BAND = RADIUS + 1;
+const MAX_SAMPLES = 200_000_000;
+// The field and flood queue use eight bytes per sample. Reserve room for extraction and WASM.
+const WORKING_BYTES_PER_SAMPLE = 24;
 
 /** Rebuild a Figure or Prop in print space. Check connectivity after fusion. */
 export function solidify(
   { Manifold, Mesh }: ManifoldToplevel, meshes: GameModelMesh[], printScale: number,
+  { voxelMm, smoothing }: RemeshSettings,
 ): Manifold {
-  const { positions, indices } = marchingCubes(distanceField(meshes, printScale));
-  const surface = new Manifold(new Mesh({ numProp: 3, vertProperties: positions, triVerts: indices }));
   try {
-    // Collapse redundant triangles on flat regions with a sub-voxel tolerance in mm.
-    const simplified = surface.simplify(VOXEL_MM / 5);
-    if (!hasCoincidentVertices(positionsOf(simplified.getMesh()))) return simplified;
-    // Narrow gaps can collapse to touching edges. Preserve finer detail there.
-    simplified.delete();
-    return surface.simplify(VOXEL_MM / 10);
-  } finally {
-    surface.delete();
+    const source = smoothing ? meshes.map((mesh) => smoothMesh(mesh, printScale)) : meshes;
+    const { positions, indices } = marchingCubes(distanceField(source, printScale, voxelMm));
+    const surface = new Manifold(new Mesh({ numProp: 3, vertProperties: positions, triVerts: indices }));
+    try {
+      if (surface.status() !== 'NoError' || surface.isEmpty()) throw new Error('No printable surface was found.');
+      return simplifySurface(surface, voxelMm);
+    } finally {
+      surface.delete();
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not solidify the Game Model. ${reason} ${COARSER_DETAIL}`, { cause: error });
   }
 }
 
-function distanceField(meshes: GameModelMesh[], printScale: number): VoxelGrid {
-  const voxelsPerYard = printScale / VOXEL_MM;
+function simplifySurface(surface: Manifold, voxelMm: number): Manifold {
+  // Collapse redundant triangles on flat regions with a sub-voxel tolerance in mm.
+  const simplified = surface.simplify(voxelMm / 5);
+  if (!hasCoincidentVertices(positionsOf(simplified.getMesh()))) return simplified;
+  // Narrow gaps can collapse to touching edges. Preserve finer detail there.
+  simplified.delete();
+  return surface.simplify(voxelMm / 10);
+}
+
+function distanceField(meshes: Array<Pick<GameModelMesh, 'positions' | 'indices'>>, printScale: number, voxelMm: number): VoxelGrid {
+  const voxelsPerYard = printScale / voxelMm;
   const bounds = new Box3();
   const point = new Vector3();
   for (const { positions, indices } of meshes) {
@@ -37,14 +53,14 @@ function distanceField(meshes: GameModelMesh[], printScale: number): VoxelGrid {
   if (bounds.isEmpty()) throw new Error('The Game Model has no triangles to solidify.');
   const origin = bounds.min.clone().multiplyScalar(voxelsPerYard).floor().addScalar(-Math.ceil(BAND));
   const size = bounds.max.clone().multiplyScalar(voxelsPerYard).ceil().sub(origin).addScalar(Math.ceil(BAND) + 1);
-  // The field and flood queue need eight bytes per sample, before triangulation.
   const samples = size.x * size.y * size.z;
-  if (!Number.isSafeInteger(samples) || samples > 80_000_000) {
-    throw new Error('Too large to solidify. Reduce the scale and try again.');
+  const memoryBudget = process.availableMemory() / WORKING_BYTES_PER_SAMPLE;
+  if (!Number.isSafeInteger(samples) || samples > Math.min(MAX_SAMPLES, memoryBudget)) {
+    throw new Error('The voxel grid exceeds the memory limit.');
   }
   const grid: VoxelGrid = {
     field: new Float32Array(samples).fill(BAND),
-    size, origin, voxelMm: VOXEL_MM,
+    size, origin, voxelMm,
   };
   const triangle = new Triangle();
   for (const { positions, indices } of meshes) {

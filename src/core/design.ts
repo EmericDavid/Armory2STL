@@ -1,4 +1,5 @@
 import { BASE_PROFILE, type BaseSizeId } from './baseSize';
+import type { RemeshSettings } from './remeshSettings';
 
 /**
  * A Design is everything the user chose for one figurine. It holds choices
@@ -18,6 +19,7 @@ export interface Design {
   placement: Placement;
   /** Space between the Plug and each Socket wall in millimetres. */
   clearanceMm: number;
+  remesh: RemeshSettings;
 }
 
 /** Shared vertical profile of every standard Base, in millimetres. */
