@@ -114,6 +114,18 @@
           <label for="base-size-select">Base size</label>
           <select id="base-size-select" style="margin-top: 4px;"></select>
           <p id="base-size-hint"></p>
+          <form id="name-on-plate">
+            <label>Name on the plate
+              <input id="plate-text" type="text" placeholder="Leave blank for a plain rim" />
+            </label>
+            <div class="row" style="margin-top: 8px;">
+              <select id="plate-style" aria-label="Lettering style">
+                <option value="cut-in">Cut-in</option>
+                <option value="raised">Raised</option>
+              </select>
+              <button class="primary">Apply</button>
+            </div>
+          </form>
         </section>
         <section>
           <h2>Figure on the Base</h2>

@@ -7,6 +7,7 @@ const api: Armory2StlApi = {
   searchProps: (query, start) => ipcRenderer.invoke(IPC.searchProps, query, start),
   setProps: (props) => ipcRenderer.invoke(IPC.setProps, props),
   setBaseSize: (sizeId) => ipcRenderer.invoke(IPC.setBaseSize, sizeId),
+  setNameOnPlate: (name) => ipcRenderer.invoke(IPC.setNameOnPlate, name),
   setPrintScale: (printScale) => ipcRenderer.invoke(IPC.setPrintScale, printScale),
   setFigure: (placement, clearanceMm) => ipcRenderer.invoke(IPC.setFigure, placement, clearanceMm),
   setRemeshSettings: (settings) => ipcRenderer.invoke(IPC.setRemeshSettings, settings),

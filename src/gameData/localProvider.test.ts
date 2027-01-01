@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PLAIN_RIM } from '../core/design';
 import { exportStlZip } from '../core/exportStlZip';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { DEFAULT_REMESH } from '../core/remeshSettings';
@@ -48,7 +49,7 @@ describe.skipIf(!install)('local retail game data', () => {
     const prop = { id: results[0]!.id, xMm: 10, yMm: 0, rotationDeg: 0, scale };
     const files = await exportStlZip({
       character: { raceId: 1, bodyType: 0 },
-      base: { sizeId: 'round-32', props: [prop] },
+      base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] },
       printScale: DEFAULT_PRINT_SCALE,
       placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
       clearanceMm: 0.15,

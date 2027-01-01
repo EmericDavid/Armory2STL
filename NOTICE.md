@@ -34,6 +34,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Oswald
+
+The Name on the plate uses Oswald from `@fontsource/oswald`.
+Copyright 2016 The Oswald Project Authors (https://github.com/googlefonts/OswaldFont).
+The font is distributed under the SIL Open Font License 1.1, included in
+`node_modules/@fontsource/oswald/LICENSE`.
+
 ## Game data
 
 Armory2STL contains no game files. It reads them on the user's own machine,

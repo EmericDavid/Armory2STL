@@ -1,6 +1,7 @@
+import { Ray, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BASE_SIZES } from './baseSize';
-import { BASE, type Design } from './design';
+import { BASE_SIZES, type BaseSizeId } from './baseSize';
+import { BASE, PLAIN_RIM, type Design, type NameOnPlate } from './design';
 import { exportStlZip } from './exportStlZip';
 import { exportFitTest } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
@@ -11,7 +12,7 @@ import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh,
 
 const humanMale: Design = {
   character: { raceId: 1, bodyType: 0 },
-  base: { sizeId: null, props: [] },
+  base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
   clearanceMm: 0.15,
@@ -23,6 +24,7 @@ describe('exporting a Design as a zip of STLs', () => {
     const design: Design = {
       ...humanMale,
       base: {
+        nameOnPlate: PLAIN_RIM,
         sizeId: 'round-32',
         props: [
           { id: 1, xMm: 10, yMm: 3, rotationDeg: 90, scale: 1 },
@@ -63,9 +65,61 @@ describe('exporting a Design as a zip of STLs', () => {
     expectSingleSolid(readBinaryStl(entries.get(name)!));
   });
 
+  it('leaves the plain Base unchanged for blank raised text', { timeout: 15_000 }, async () => {
+    const design: Design = {
+      ...humanMale, base: { ...humanMale.base, nameOnPlate: { text: '   ', style: 'raised' } },
+    };
+    const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
+    expect(files.get('Base.stl')).toEqual(entries.get('Base.stl'));
+  });
+
+  it.each([
+    ['W'.repeat(40), /shorten.*larger Base/i],
+    ['A🐉', /cannot print.*🐉/],
+  ] as const)('reports unprintable text %s instead of silently changing it', async (text, error) => {
+    await expect(exportBase('round-25', { text, style: 'cut-in' })).rejects.toThrow(error);
+  });
+
+  it.each(['round-25', 'oval-60x35'] as const)(
+    'cuts into or raises the Name on the plate on one watertight %s Base', { timeout: 15_000 }, async (sizeId) => {
+      const plain = await exportBase(sizeId, PLAIN_RIM);
+      const text = 'OOOOOOOOO';
+      const cut = await exportBase(sizeId, { text, style: 'cut-in' });
+      const raised = await exportBase(sizeId, { text, style: 'raised' });
+      expect(volume(cut)).toBeLessThan(volume(plain) - 1);
+      expect(volume(raised)).toBeGreaterThan(volume(plain) + 1);
+
+      // The centre O leaves the original wall visible through its opening.
+      for (const base of [cut, raised]) {
+        expect(frontAt(base, 0, 1.5)).toBeCloseTo(frontAt(plain, 0, 1.5), 3);
+      }
+      // Each O has two strokes at mid-height, even out on the curved ends.
+      for (const side of [-1, 1]) {
+        let strokes = 0;
+        let onStroke = false;
+        for (let i = 0; i <= 105; i++) {
+          const x = side * i / 10;
+          const wall = frontAt(plain, x, 1.5);
+          const ink = frontAt(cut, x, 1.5) > wall + 0.15 && frontAt(raised, x, 1.5) < wall - 0.15;
+          if (ink && !onStroke) strokes++;
+          onStroke = ink;
+        }
+        expect(strokes).toBe(9);
+      }
+    },
+  );
+
+  it('fits a capital accent and a descender between the foot and bevel of the smallest Base', async () => {
+    const base = await exportBase('round-25', { text: 'Ágnes', style: 'raised' });
+    const heights = base.vertices.filter((z, i, v) => i % 3 === 2 && Math.hypot(v[i - 2]!, v[i - 1]!) > 12.6);
+    expect(Math.min(...heights)).toBeGreaterThan(0);
+    expect(Math.max(...heights)).toBeLessThan(3);
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(2);
+  });
+
   it('rejects a Socket that would break through the bevel of the chosen Base', { timeout: 15_000 }, async () => {
     const design: Design = {
-      ...humanMale, base: { sizeId: 'round-25', props: [] },
+      ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-25', props: [] },
       placement: { xMm: 8, yMm: 0, rotationDeg: 0 },
     };
     const exportFiles = exportStlZip(design, createFakeGameDataProvider());
@@ -134,7 +188,7 @@ describe('exporting a Design as a zip of STLs', () => {
     { timeout: 15_000 },
     async (_id, size) => {
       const files = readZip(await exportStlZip(
-        { ...humanMale, base: { sizeId: size.id, props: [] } },
+        { ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: size.id, props: [] } },
         createFakeGameDataProvider(),
       ));
       const base = readBinaryStl(files.get('Base.stl')!);
@@ -263,7 +317,7 @@ it.each([0, 0.15, 0.32, 0.5])('exports a small Fit Test with %f mm clearance per
 describe('solidifying Game Model parts for export', () => {
   it('rejects a Prop blocking the Socket opening in the Base', { timeout: 15_000 }, async () => {
     const prop = { id: 1, xMm: 0, yMm: -1, rotationDeg: 0, scale: 1.5 };
-    const design: Design = { ...humanMale, base: { sizeId: 'round-32', props: [prop] } };
+    const design: Design = { ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] } };
     const exportFiles = exportStlZip(design, createFakeGameDataProvider());
     await expect(exportFiles.then(() => 'exported')).rejects.toThrow(/Prop.*Socket/);
   });
@@ -275,7 +329,7 @@ describe('solidifying Game Model parts for export', () => {
       for (let z = 2; z < positions.length; z += 3) positions[z] = -positions[z]!;
     }
     const prop = { id: 1, xMm: 10, yMm: 0, rotationDeg: 0, scale: 1 };
-    const files = await exportStlZip({ ...humanMale, base: { sizeId: 'round-32', props: [prop] } }, {
+    const files = await exportStlZip({ ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] } }, {
       ...data, async loadProp() { return crate; },
     });
     expectSingleSolid(readBinaryStl(readZip(files).get('Base.stl')!));
@@ -283,13 +337,13 @@ describe('solidifying Game Model parts for export', () => {
 
   it('refuses to export a Prop detached from the Base', async () => {
     const prop = { id: 1, xMm: 23, yMm: 0, rotationDeg: 0, scale: 1 };
-    await expect(exportStlZip({ ...humanMale, base: { sizeId: 'round-32', props: [prop] } }, createFakeGameDataProvider()))
+    await expect(exportStlZip({ ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] } }, createFakeGameDataProvider()))
       .rejects.toThrow(/Base.*disconnected/);
   });
 
   it('explains how to resize a Prop too large to remesh', async () => {
     const prop = { id: 1, xMm: 0, yMm: 0, rotationDeg: 0, scale: 1e6 };
-    await expect(exportStlZip({ ...humanMale, base: { sizeId: 'round-32', props: [prop] } }, createFakeGameDataProvider()))
+    await expect(exportStlZip({ ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] } }, createFakeGameDataProvider()))
       .rejects.toThrow(/reduce.*scale/i);
   });
 
@@ -336,6 +390,29 @@ describe('solidifying Game Model parts for export', () => {
 });
 
 type Point = [number, number];
+
+async function exportBase(sizeId: BaseSizeId, nameOnPlate: NameOnPlate): Promise<StlMesh> {
+  const design = { ...humanMale, printScale: 5, base: { sizeId, props: [], nameOnPlate } };
+  const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
+  const base = readBinaryStl(files.get('Base.stl')!);
+  expectSingleSolid(base);
+  return base;
+}
+
+/** First surface seen looking straight at the front of the exported Base. */
+function frontAt({ vertices, triangles }: StlMesh, x: number, z: number): number {
+  const ray = new Ray(new Vector3(x, -100, z), new Vector3(0, 1, 0));
+  const point = new Vector3();
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  let front = Infinity;
+  for (let t = 0; t < triangles.length; t += 3) {
+    a.fromArray(vertices, 3 * triangles[t]!);
+    b.fromArray(vertices, 3 * triangles[t + 1]!);
+    c.fromArray(vertices, 3 * triangles[t + 2]!);
+    if (ray.intersectTriangle(a, b, c, false, point)) front = Math.min(front, point.y);
+  }
+  return front;
+}
 
 function pointsAt({ vertices }: StlMesh, height: number): Point[] {
   const points: Point[] = [];

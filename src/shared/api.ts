@@ -1,5 +1,5 @@
 import type { BaseSizeId } from '../core/baseSize';
-import type { Placement, Prop } from '../core/design';
+import type { NameOnPlate, Placement, Prop } from '../core/design';
 import type { ExportBuildStage } from '../core/exportPrintFiles';
 import type { RemeshSettings } from '../core/remeshSettings';
 import type { PropSearch } from '../gameData/provider';
@@ -9,6 +9,7 @@ import type { Solid } from '../geometry/solid';
 interface Preview {
   pieces: PreviewPieces;
   baseSizeId: BaseSizeId | null;
+  nameOnPlate: NameOnPlate;
   props: Prop[];
   printScale: number;
   placement: Placement;
@@ -32,6 +33,7 @@ export interface Armory2StlApi {
   setProps(props: Prop[]): Promise<Solid>;
   /** Sets the Base size override (or null for automatic suggestion) and returns the rebuilt Base. */
   setBaseSize(sizeId: BaseSizeId | null): Promise<Solid>;
+  setNameOnPlate(name: NameOnPlate): Promise<Solid>;
   /** Updates the Design's Print Scale and returns rebuilt pieces. */
   setPrintScale(printScale: number): Promise<PreviewPieces>;
   setFigure(placement: Placement, clearanceMm: number): Promise<PreviewPieces>;
@@ -55,6 +57,7 @@ export const IPC = {
   searchProps: 'props:search',
   setProps: 'props:set',
   setBaseSize: 'base-size:set',
+  setNameOnPlate: 'name-on-plate:set',
   setPrintScale: 'print-scale:set',
   setFigure: 'figure:set',
   setRemeshSettings: 'remesh:set',

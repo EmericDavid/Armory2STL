@@ -1,6 +1,7 @@
 import type { Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
 import { BASE_SEGMENTS, baseRim, findBaseSize, fitsSocket, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
-import { BASE, type Design, type Prop } from './design';
+import { BASE, type Design } from './design';
+import { applyNameOnPlate } from './nameOnPlate';
 import { attachPlug, contactProfile, cutSocket, PLUG_PROFILE, socketProfile } from './plug';
 import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold } from '../geometry/manifold';
@@ -17,9 +18,8 @@ export interface BuiltPieces extends PreviewPieces {
   socket: SimplePolygon;
 }
 
-export interface BaseBuild extends Pick<Design, 'printScale' | 'remesh'> {
+export interface BaseBuild extends Pick<Design, 'printScale' | 'remesh'>, Pick<Design['base'], 'props' | 'nameOnPlate'> {
   sizeId: BaseSizeId;
-  props: Prop[];
   socket: SimplePolygon;
 }
 
@@ -57,12 +57,12 @@ export async function buildPieces(
   const suggested = suggestBaseSize(figureSolid, socket);
   const sizeId = design.base.sizeId ?? suggested.id;
   onStage?.('base');
-  const base = await buildBase({ sizeId, props: design.base.props, printScale, remesh, socket }, gameData);
+  const base = await buildBase({ ...design.base, sizeId, printScale, remesh, socket }, gameData);
   return { base, figure: figureSolid, socket, suggested };
 }
 
 export async function buildBase(
-  { sizeId, props, printScale, remesh, socket }: BaseBuild,
+  { sizeId, props, nameOnPlate, printScale, remesh, socket }: BaseBuild,
   gameData: GameDataProvider,
 ): Promise<Solid> {
   const size = findBaseSize(sizeId);
@@ -73,6 +73,10 @@ export async function buildBase(
   const baseSolid = createBaseSolid(wasm, size, socket);
   const parts = [baseSolid];
   try {
+    if (nameOnPlate.text.trim()) {
+      parts[0] = applyNameOnPlate(wasm, baseSolid, size, nameOnPlate);
+      baseSolid.delete();
+    }
     for (const prop of props) {
       const gameModel = await gameData.loadProp(prop.id);
       const solid = solidify(wasm, gameModel.meshes, printScale * prop.scale, remesh);

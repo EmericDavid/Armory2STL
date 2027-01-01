@@ -1,6 +1,6 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { expect, it, vi } from 'vitest';
-import type { Design } from './design';
+import { PLAIN_RIM, type Design } from './design';
 import { exportPrintFiles } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { DEFAULT_REMESH } from './remeshSettings';
@@ -9,7 +9,7 @@ import { bounds, isWatertight, readBinaryStl, readZip, shellCount, volume } from
 
 const design: Design = {
   character: { raceId: 1, bodyType: 0 },
-  base: { sizeId: null, props: [] },
+  base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
   clearanceMm: 0.15,
@@ -59,7 +59,9 @@ it('explains a failed solidify and suggests coarser detail', async () => {
 });
 
 it('exports the same Base and Figure in a geometry-only 3MF and a zip of STLs', { timeout: 15_000 }, async () => {
-  const { stlZip, threeMf } = await exportPrintFiles(design, createFakeGameDataProvider());
+  const { stlZip, threeMf } = await exportPrintFiles({
+    ...design, base: { ...design.base, nameOnPlate: { text: 'Brígida 08', style: 'cut-in' } },
+  }, createFakeGameDataProvider());
   const stls = readZip(stlZip);
   expect([...stls.keys()].sort()).toEqual(['Base.stl', 'Figure.stl']);
 

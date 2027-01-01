@@ -13,6 +13,7 @@ export interface Design {
     /** Standard Base preset ID, or null to follow the automatic size suggestion. */
     sizeId: BaseSizeId | null;
     props: Prop[];
+    nameOnPlate: NameOnPlate;
   };
   /** Print Scale in millimetres per game yard; one ratio applies to every Figure. */
   printScale: number;
@@ -24,6 +25,13 @@ export interface Design {
 
 /** Shared vertical profile of every standard Base, in millimetres. */
 export const BASE = BASE_PROFILE;
+
+export interface NameOnPlate {
+  text: string;
+  style: 'cut-in' | 'raised';
+}
+
+export const PLAIN_RIM: NameOnPlate = { text: '', style: 'cut-in' };
 
 /** Millimetres from the Base centre, after rotation about Z. */
 export interface Placement {

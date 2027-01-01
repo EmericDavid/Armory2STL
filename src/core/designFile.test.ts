@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeGameDataProvider } from '../gameData/fakeProvider';
 import { readZip } from '../testSupport/printFiles';
-import type { Design } from './design';
+import { PLAIN_RIM, type Design } from './design';
 import { loadDesign, serializeDesign } from './designFile';
 import { exportStlZip } from './exportStlZip';
 import { DEFAULT_PRINT_SCALE, printScaleForHumanMaleHeight } from './printScale';
 
 const prop = { id: 1, xMm: 8, yMm: -2, rotationDeg: 31, scale: 0.75 };
+const legacyBase = { sizeId: 'oval-60x35', props: [prop] } as const;
 const design: Design = {
   character: { raceId: 1, bodyType: 1 },
-  base: { sizeId: 'oval-60x35', props: [prop] },
+  base: { sizeId: 'oval-60x35', props: [prop], nameOnPlate: { text: 'Brígida', style: 'raised' } },
   placement: { xMm: -3, yMm: 1.25, rotationDeg: 37 },
   clearanceMm: 0.23,
   remesh: { voxelMm: 0.075, smoothing: true },
@@ -36,7 +37,7 @@ describe('saving, loading and exporting a Design', () => {
   });
 
   it('preserves an automatic Base choice (null) across save and reload', async () => {
-    const autoBase: Design = { ...design, base: { sizeId: null, props: [] } };
+    const autoBase: Design = { ...design, base: { sizeId: null, props: [], nameOnPlate: PLAIN_RIM } };
     const loaded = await loadDesign(serializeDesign(autoBase), createFakeGameDataProvider());
     expect(loaded.design.base.sizeId).toBeNull();
   });
@@ -45,19 +46,22 @@ describe('saving, loading and exporting a Design', () => {
     const designWithAssets = {
       ...design,
       placement: { ...design.placement, mesh: 'synthetic' },
-      base: { sizeId: 'oval-60x35' as const, props: [{ ...prop, meshes: ['synthetic'] }] },
+      base: {
+        ...design.base, props: [{ ...prop, meshes: ['synthetic'] }],
+        nameOnPlate: { ...design.base.nameOnPlate, outlines: ['synthetic'] },
+      },
       character: { ...design.character, texture: 'synthetic texture' },
       printScale: design.printScale,
       geometry: [0, 0, 0],
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 6,
+      version: 7,
       placement: design.placement,
       clearanceMm: 0.23,
       remesh: { voxelMm: 0.075, smoothing: true },
       character: { raceId: 1, bodyType: 1 },
-      base: { sizeId: 'oval-60x35', props: [prop] },
+      base: design.base,
       printScale: design.printScale,
     });
   });
@@ -65,14 +69,14 @@ describe('saving, loading and exporting a Design', () => {
   it('opens a version 1 Design with a 32 mm round plain Base and the default Print Scale', async () => {
     const file = '{"version":1,"character":{"raceId":1,"bodyType":0}}';
     const loaded = await loadDesign(file, createFakeGameDataProvider());
-    expect(loaded.design.base).toEqual({ sizeId: 'round-32', props: [] });
+    expect(loaded.design.base).toEqual({ sizeId: 'round-32', props: [], nameOnPlate: PLAIN_RIM });
     expect(loaded.design.printScale).toBeCloseTo(DEFAULT_PRINT_SCALE);
   });
 
   it('opens a version 2 Design with its Props, a 32 mm round Base and the default Print Scale', async () => {
     const file = JSON.stringify({ version: 2, character: { raceId: 1, bodyType: 0 }, base: { props: [prop] } });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
-    expect(loaded.design.base).toEqual({ sizeId: 'round-32', props: [prop] });
+    expect(loaded.design.base).toEqual({ sizeId: 'round-32', props: [prop], nameOnPlate: PLAIN_RIM });
     expect(loaded.design.printScale).toBeCloseTo(DEFAULT_PRINT_SCALE);
   });
 
@@ -84,7 +88,7 @@ describe('saving, loading and exporting a Design', () => {
       printScale: printScaleForHumanMaleHeight(32),
     });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
-    expect(loaded.design.base).toEqual({ sizeId: 'round-32', props: [prop] });
+    expect(loaded.design.base).toEqual({ sizeId: 'round-32', props: [prop], nameOnPlate: PLAIN_RIM });
     expect(loaded.design.printScale).toBeCloseTo(printScaleForHumanMaleHeight(32));
   });
 
@@ -107,7 +111,7 @@ describe('saving, loading and exporting a Design', () => {
   });
 
   it('identifies an unavailable Prop instead of silently opening a plain Base', async () => {
-    const file = serializeDesign({ ...design, base: { sizeId: 'round-32', props: [{ ...prop, id: 9876 }] } });
+    const file = serializeDesign({ ...design, base: { ...design.base, props: [{ ...prop, id: 9876 }] } });
     await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Prop ID 9876/);
   });
 
@@ -120,27 +124,44 @@ describe('saving, loading and exporting a Design', () => {
 
   it('opens version 4 centred and unrotated with 0.15 mm clearance per side', async () => {
     const file = JSON.stringify({
-      version: 4, character: design.character, base: design.base, printScale: design.printScale,
+      version: 4, character: design.character, base: legacyBase, printScale: design.printScale,
     });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
     expect(loaded.design.placement).toEqual({ xMm: 0, yMm: 0, rotationDeg: 0 });
     expect(loaded.design.clearanceMm).toBe(0.15);
+    expect(loaded.design.base.nameOnPlate).toEqual(PLAIN_RIM);
   });
 
   it('opens version 5 at 0.1 mm with smoothing off', async () => {
     const file = JSON.stringify({
-      version: 5, character: design.character, base: design.base, printScale: design.printScale,
+      version: 5, character: design.character, base: legacyBase, printScale: design.printScale,
       placement: design.placement, clearanceMm: design.clearanceMm,
     });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
-    expect(loaded.design).toEqual({ ...design, remesh: { voxelMm: 0.1, smoothing: false } });
+    expect(loaded.design).toEqual({
+      ...design, base: { ...design.base, nameOnPlate: PLAIN_RIM }, remesh: { voxelMm: 0.1, smoothing: false },
+    });
   });
 
-  it.each([0, 7])('explains why format version %i cannot be opened', async (version) => {
+  it('opens version 6 with a plain rim and preserves the surface settings', async () => {
+    const file = JSON.stringify({ version: 6, ...design, base: legacyBase });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.base.nameOnPlate).toEqual({ text: '', style: 'cut-in' });
+    expect(loaded.design.remesh).toEqual(design.remesh);
+  });
+
+  it.each([undefined, { text: 42, style: 'cut-in' }, { text: 'Ada', style: 'paint' }])(
+    'rejects invalid Name on the plate choices %o', async (nameOnPlate) => {
+      const file = JSON.stringify({ version: 7, ...design, base: { ...design.base, nameOnPlate } });
+      await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Name on the plate/);
+    },
+  );
+
+  it.each([0, 8])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 6.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 7.`);
   });
 
   it.each([undefined, { voxelMm: 0.01, smoothing: false }, { voxelMm: 0.1, smoothing: 'false' }])(

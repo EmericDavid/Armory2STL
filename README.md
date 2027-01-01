@@ -14,7 +14,13 @@ The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**
 
 Under **Surface settings**, choose 0.1 mm, 0.075 mm or 0.05 mm and click **Apply**. Finer detail takes longer and uses more memory. Enable **Smooth surfaces** to round facets before remeshing. If solidifying fails, try 0.1 mm or reduce the Print Scale.
 
-Design version 6 saves detail and smoothing. Versions 1 through 5 open at 0.1 mm with smoothing off. The app remembers your last detail adjustment for a new Design on this computer.
+Design versions 6 and later save detail and smoothing. Versions 1 through 5 open at 0.1 mm with smoothing off. The app remembers your last detail adjustment for a new Design on this computer.
+
+## Add a Name on the plate
+
+Under **Base**, enter text in **Name on the plate**, choose **Cut-in** or **Raised**, then click **Apply**. Clear the field and apply again for a plain rim. The preview and both exports use the same lettering, centred along the front of the round or oval Base.
+
+The bundled Oswald font supports Latin and Cyrillic lettering. If the name is too wide to stay readable, shorten it or choose a larger Base. Design version 7 saves the text and style. Earlier versions open with a plain rim.
 
 ## Fit the Figure to the Base
 

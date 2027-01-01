@@ -5,6 +5,7 @@ import type { PreviewPieces } from '../core/buildPieces';
 import type { Armory2StlApi, ExportStage } from '../shared/api';
 import { baseSizeEditor } from './baseSizeEditor';
 import { figureEditor } from './figureEditor';
+import { nameOnPlateEditor } from './nameOnPlateEditor';
 import { printScaleEditor } from './printScaleEditor';
 import { propEditor } from './propEditor';
 import { remeshEditor } from './remeshEditor';
@@ -81,6 +82,7 @@ function updateBase(base: Solid): void {
 
 const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces));
 const baseEditor = baseSizeEditor(runAction, updateBase);
+const plate = nameOnPlateEditor(runAction, updateBase);
 const figure = figureEditor(runAction, showPieces);
 const surface = remeshEditor(runAction, showPieces);
 const editor = propEditor(scene, controls, runAction, updateBase);
@@ -134,6 +136,7 @@ openButton.addEventListener('click', () => {
     showPieces(opened.pieces);
     scaleEditor.showPrintScale(opened.printScale);
     baseEditor.showBaseSize(opened.baseSizeId);
+    plate.show(opened.nameOnPlate);
     figure.show(opened.placement, opened.clearanceMm);
     surface.show(opened.remesh);
     editor.showProps(opened.props);
@@ -194,6 +197,7 @@ await runAction('Building the Figure…', 'Could not build the Figure.', async (
   showPieces(current.pieces);
   scaleEditor.showPrintScale(current.printScale);
   baseEditor.showBaseSize(current.baseSizeId);
+  plate.show(current.nameOnPlate);
   figure.show(current.placement, current.clearanceMm);
   surface.show(current.remesh);
   editor.showInstall(current.install);

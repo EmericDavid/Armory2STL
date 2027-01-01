@@ -3,8 +3,11 @@ import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { DEFAULT_BASE_SIZE_ID, type BaseSizeId } from '../core/baseSize';
 import type { BuiltPieces } from '../core/buildPieces';
-import { CENTRED, DEFAULT_CLEARANCE_MM, type Design } from '../core/design';
-import { readBaseProps, readBaseSizeId, readClearance, readPlacement, readPrintScale, readRemeshSettings, serializeDesign } from '../core/designFile';
+import { CENTRED, DEFAULT_CLEARANCE_MM, PLAIN_RIM, type Design } from '../core/design';
+import {
+  readBaseProps, readBaseSizeId, readClearance, readNameOnPlate, readPlacement,
+  readPrintScale, readRemeshSettings, serializeDesign,
+} from '../core/designFile';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { DEFAULT_REMESH } from '../core/remeshSettings';
 import { findRetailInstall } from '../gameData/localProvider';
@@ -16,7 +19,7 @@ import { loadClearance, loadDetail, saveClearance, saveDetail } from './settings
 
 let design: Design = {
   character: { raceId: 1, bodyType: 0 },
-  base: { sizeId: null, props: [] },
+  base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: CENTRED,
   clearanceMm: DEFAULT_CLEARANCE_MM,
@@ -33,9 +36,9 @@ function effectiveBaseSizeId(sizeId: BaseSizeId | null = design.base.sizeId): Ba
 
 function runBuildBase(base: Design['base']) {
   return runGeometry('buildBase', {
+    ...base,
     socket,
     sizeId: effectiveBaseSizeId(base.sizeId),
-    props: base.props,
     printScale: design.printScale,
     remesh: design.remesh,
   });
@@ -80,6 +83,7 @@ function preview(next: Design, built: BuiltPieces) {
   return {
     pieces: acceptPieces(next, built),
     baseSizeId: next.base.sizeId,
+    nameOnPlate: next.base.nameOnPlate,
     props: next.base.props,
     printScale: next.printScale,
     placement: next.placement,
@@ -128,6 +132,10 @@ ipcMain.handle(IPC.setProps, (_event, rawProps: unknown): ReturnType<Armory2StlA
 
 ipcMain.handle(IPC.setBaseSize, (_event, value: unknown): ReturnType<Armory2StlApi['setBaseSize']> =>
   updateBase({ ...design.base, sizeId: readBaseSizeId(value) }),
+);
+
+ipcMain.handle(IPC.setNameOnPlate, (_event, value: unknown): ReturnType<Armory2StlApi['setNameOnPlate']> =>
+  updateBase({ ...design.base, nameOnPlate: readNameOnPlate(value) }),
 );
 
 ipcMain.handle(IPC.setPrintScale, async (_event, value: unknown): ReturnType<Armory2StlApi['setPrintScale']> => {

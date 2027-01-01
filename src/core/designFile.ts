@@ -1,11 +1,15 @@
 import { DEFAULT_BASE_SIZE_ID, findBaseSize, type BaseSizeId } from './baseSize';
 import type { GameDataProvider } from '../gameData/provider';
 import { buildPieces, type BuiltPieces } from './buildPieces';
-import { CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, type Design, type Placement, type Prop } from './design';
+import {
+  CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, PLAIN_RIM,
+  type Design, type NameOnPlate, type Placement, type Prop,
+} from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSettings';
 
 /**
+ * Version 7 adds the Name on the plate. Older files open with a plain rim.
  * Version 6 adds voxel detail and smoothing. Older files use 0.1 mm with smoothing off.
  * Version 5 adds Figure placement and clearance. Earlier versions open
  * centred, unrotated and with 0.15 mm clearance per side.
@@ -20,13 +24,13 @@ import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSetti
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 6;
+const VERSION = 7;
 
 export function serializeDesign({ character: { raceId, bodyType }, base, printScale, placement, clearanceMm, remesh }: Design): string {
   const choices = {
     version: VERSION,
     character: { raceId, bodyType },
-    base: readBase(base),
+    base: readBase(base, VERSION),
     printScale: readPrintScale(printScale),
     placement: readPlacement(placement),
     clearanceMm: readClearance(clearanceMm),
@@ -96,11 +100,20 @@ export function readBaseProps(value: unknown): Prop[] {
   });
 }
 
-export function readBase(value: unknown): Design['base'] {
+export function readNameOnPlate(value: unknown): NameOnPlate {
+  if (!isRecord(value) || typeof value.text !== 'string' || (value.style !== 'cut-in' && value.style !== 'raised')) {
+    throw new Error('The Name on the plate needs text and a cut-in or raised style.');
+  }
+  return { text: value.text, style: value.style };
+}
+
+function readBase(value: unknown, version: number): Design['base'] {
+  if (version === 1) return { sizeId: DEFAULT_BASE_SIZE_ID, props: [], nameOnPlate: { ...PLAIN_RIM } };
   if (!isRecord(value)) throw new Error('The Base needs a size and a list of Props.');
   return {
-    sizeId: readBaseSizeId(value.sizeId),
+    sizeId: version < 4 ? DEFAULT_BASE_SIZE_ID : readBaseSizeId(value.sizeId),
     props: readBaseProps(value.props),
+    nameOnPlate: version < 7 ? { ...PLAIN_RIM } : readNameOnPlate(value.nameOnPlate),
   };
 }
 
@@ -128,15 +141,7 @@ function readDesign(json: string): Design {
   if (bodyType !== 0 && bodyType !== 1) {
     throw new Error('The Character body type must be 0 or 1.');
   }
-  let base: Design['base'];
-  if (document.version === 1) {
-    base = { sizeId: DEFAULT_BASE_SIZE_ID, props: [] };
-  } else if (document.version < 4) {
-    if (!isRecord(document.base)) throw new Error('The Base needs a list of Props.');
-    base = { sizeId: DEFAULT_BASE_SIZE_ID, props: readBaseProps(document.base.props) };
-  } else {
-    base = readBase(document.base);
-  }
+  const base = readBase(document.base, document.version);
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
   const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement);
   const clearanceMm = document.version < 5 ? DEFAULT_CLEARANCE_MM : readClearance(document.clearanceMm);
