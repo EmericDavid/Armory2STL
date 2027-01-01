@@ -2,14 +2,15 @@ import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Design } from '../core/design';
-import { readBase, serializeDesign } from '../core/designFile';
+import { readBase, readPrintScale, serializeDesign } from '../core/designFile';
+import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { findRetailInstall } from '../gameData/localProvider';
 import { IPC, type Armory2StlApi } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
 import { runGeometry, useInstall } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
 
-let design: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] } };
+let design: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] }, printScale: DEFAULT_PRINT_SCALE };
 let install: string | undefined;
 const designFilters = [{ name: 'Design JSON', extensions: ['json'] }];
 
@@ -36,7 +37,10 @@ function createWindow(): BrowserWindow {
 }
 
 ipcMain.handle(IPC.buildPieces, async (): ReturnType<Armory2StlApi['buildPieces']> => ({
-  pieces: await runGeometry('buildPieces', design), props: design.base.props, install,
+  pieces: await runGeometry('buildPieces', design),
+  props: design.base.props,
+  printScale: design.printScale,
+  install,
 }));
 
 ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['chooseInstall']> => {
@@ -48,7 +52,9 @@ ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['choos
   if (!folder) throw new Error('Choose a World of Warcraft folder with an active retail install.');
   useInstall(folder);
   try {
-    const base = design.base.props.length ? await runGeometry('buildBase', design.base.props) : undefined;
+    const base = design.base.props.length
+      ? await runGeometry('buildBase', { props: design.base.props, printScale: design.printScale })
+      : undefined;
     install = folder;
     return { folder, base };
   } catch (error) {
@@ -63,9 +69,17 @@ ipcMain.handle(IPC.searchProps, (_event, query: string, start: number): ReturnTy
 
 ipcMain.handle(IPC.setProps, async (_event, props: unknown): ReturnType<Armory2StlApi['setProps']> => {
   const base = readBase({ props });
-  const preview = await runGeometry('buildBase', base.props);
+  const preview = await runGeometry('buildBase', { props: base.props, printScale: design.printScale });
   design = { ...design, base };
   return preview;
+});
+
+ipcMain.handle(IPC.setPrintScale, async (_event, value: unknown): ReturnType<Armory2StlApi['setPrintScale']> => {
+  const printScale = readPrintScale(value);
+  const next = { ...design, printScale };
+  const pieces = await runGeometry('buildPieces', next);
+  design = next;
+  return pieces;
 });
 
 ipcMain.handle(IPC.saveDesign, async (event): ReturnType<Armory2StlApi['saveDesign']> => {
@@ -87,7 +101,7 @@ ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesi
 
   const loaded = await runGeometry('loadDesign', await readFile(path, 'utf8'));
   design = loaded.design;
-  return { path, pieces: loaded.pieces, props: design.base.props };
+  return { path, pieces: loaded.pieces, props: design.base.props, printScale: design.printScale };
 });
 
 ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['exportPrintFiles']> => {

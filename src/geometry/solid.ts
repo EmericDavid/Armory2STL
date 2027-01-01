@@ -14,3 +14,26 @@ export interface PrintPieces {
   base: Solid;
   figure: Solid;
 }
+
+/** Bounding-box dimensions of a Solid, in millimetres. */
+export function solidSizeMm({ positions }: Solid): { width: number; depth: number; height: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i]!;
+    const y = positions[i + 1]!;
+    const z = positions[i + 2]!;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) return { width: 0, depth: 0, height: 0 };
+  return { width: maxX - minX, depth: maxY - minY, height: maxZ - minZ };
+}

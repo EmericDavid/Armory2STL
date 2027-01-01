@@ -2,11 +2,12 @@ import { DOMParser } from '@xmldom/xmldom';
 import { expect, it } from 'vitest';
 import type { Design } from './design';
 import { exportPrintFiles } from './exportPrintFiles';
+import { DEFAULT_PRINT_SCALE } from './printScale';
 import { createFakeGameDataProvider } from '../gameData/fakeProvider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, volume } from '../testSupport/printFiles';
 
 it('exports the same Base and Figure in a geometry-only 3MF and a zip of STLs', { timeout: 15_000 }, async () => {
-  const design: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] } };
+  const design: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] }, printScale: DEFAULT_PRINT_SCALE };
   const { stlZip, threeMf } = await exportPrintFiles(design, createFakeGameDataProvider());
   const stls = readZip(stlZip);
   expect([...stls.keys()].sort()).toEqual(['Base.stl', 'Figure.stl']);

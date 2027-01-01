@@ -5,6 +5,7 @@ import type { PrintPieces, Solid } from '../geometry/solid';
 interface Preview {
   pieces: PrintPieces;
   props: Prop[];
+  printScale: number;
 }
 
 export interface ExportPaths {
@@ -19,6 +20,8 @@ export interface Armory2StlApi {
   chooseInstall(): Promise<{ folder: string; base?: Solid } | null>;
   searchProps(query: string, start: number): Promise<PropSearch>;
   setProps(props: Prop[]): Promise<Solid>;
+  /** Updates the Design's Print Scale and returns rebuilt pieces. */
+  setPrintScale(printScale: number): Promise<PrintPieces>;
   /** Saves the current Design to a JSON file, or returns null on cancel. */
   saveDesign(): Promise<string | null>;
   /** Opens a Design and returns its preview, or returns null on cancel. */
@@ -35,6 +38,7 @@ export const IPC = {
   chooseInstall: 'install:choose',
   searchProps: 'props:search',
   setProps: 'props:set',
+  setPrintScale: 'print-scale:set',
   saveDesign: 'design:save',
   openDesign: 'design:open',
   exportPrintFiles: 'export:print-files',

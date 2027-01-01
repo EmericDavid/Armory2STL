@@ -2,10 +2,11 @@ import type { GameDataProvider } from '../gameData/provider';
 import type { PrintPieces } from '../geometry/solid';
 import { buildPieces } from './buildPieces';
 import type { Design, Prop } from './design';
+import { DEFAULT_PRINT_SCALE } from './printScale';
 
 /**
- * Version 2 adds base.props. Version 1 had only version and character, so it
- * opens with a plain Base.
+ * Version 3 adds printScale. Version 2 added base.props. Version 1 had only
+ * version and character, so older files open with the defaults for later choices.
  * When adding persisted Design choices, increment the version, explicitly list
  * the new fields in the serializer, and validate them in the reader. To keep
  * an older version readable, decode its original shape and supply documented
@@ -13,10 +14,15 @@ import type { Design, Prop } from './design';
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 2;
+const VERSION = 3;
 
-export function serializeDesign({ character: { raceId, bodyType }, base }: Design): string {
-  const choices = { version: VERSION, character: { raceId, bodyType }, base: readBase(base) };
+export function serializeDesign({ character: { raceId, bodyType }, base, printScale }: Design): string {
+  const choices = {
+    version: VERSION,
+    character: { raceId, bodyType },
+    base: readBase(base),
+    printScale: readPrintScale(printScale),
+  };
   return `${JSON.stringify(choices, null, 2)}\n`;
 }
 
@@ -26,6 +32,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+export function readPrintScale(value: unknown): number {
+  if (!finite(value) || value <= 0) {
+    throw new Error('The Print Scale must be a positive number.');
+  }
+  return value;
 }
 
 export function readBase(value: unknown): Design['base'] {
@@ -53,8 +66,8 @@ function readDesign(json: string): Design {
   if (!isRecord(document) || typeof document.version !== 'number' || !Number.isSafeInteger(document.version)) {
     throw new Error('The Design file needs an integer format version.');
   }
-  if (document.version !== 1 && document.version !== VERSION) {
-    throw new Error(`Unsupported Design format version ${document.version}. This app supports versions 1 and ${VERSION}.`);
+  if (document.version < 1 || document.version > VERSION) {
+    throw new Error(`Unsupported Design format version ${document.version}. This app supports versions 1 to ${VERSION}.`);
   }
 
   const { character } = document;
@@ -67,7 +80,8 @@ function readDesign(json: string): Design {
     throw new Error('The Character body type must be 0 or 1.');
   }
   const base = document.version === 1 ? { props: [] } : readBase(document.base);
-  return { character: { raceId, bodyType }, base };
+  const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
+  return { character: { raceId, bodyType }, base, printScale };
 }
 
 /** Loads the choices and builds their preview, surfacing missing game data before the Design is opened. */

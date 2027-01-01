@@ -7,6 +7,8 @@
 export interface Design {
   character: Character;
   base: { props: Prop[] };
+  /** Print Scale in millimetres per game yard; one ratio applies to every Figure. */
+  printScale: number;
 }
 
 /** Dimensions of the current round Base in millimetres. */

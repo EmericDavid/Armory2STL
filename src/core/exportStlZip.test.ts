@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Design } from './design';
 import { exportStlZip } from './exportStlZip';
+import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
 import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
 import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
-const humanMale: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] } };
+const humanMale: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] }, printScale: DEFAULT_PRINT_SCALE };
 
 describe('exporting a Design as a zip of STLs', () => {
   it('solidifies two open crates and fuses both transformed Props into one watertight Base', async () => {
@@ -75,6 +76,16 @@ describe('exporting a Design as a zip of STLs', () => {
     expect(max[0]).toBeGreaterThan(12.5);
     expect(max[1]).toBeGreaterThan(9);
     expect(shellCount(figure)).toBe(1);
+  });
+
+  it.each([
+    ['32 mm preset', printScaleForHumanMaleHeight(32), 32],
+    ['75 mm preset', printScaleForHumanMaleHeight(75), 75],
+    ['custom scale', 20, 20 * HUMAN_MALE_HEIGHT_YARDS],
+  ])('scales the exported Figure height to match the %s', { timeout: 15_000 }, async (_label, printScale, expectedHeightMm) => {
+    const files = readZip(await exportStlZip({ ...humanMale, printScale }, createFakeGameDataProvider()));
+    const figure = bounds(readBinaryStl(files.get('Figure.stl')!));
+    expect(figure.max[2] - figure.min[2]).toBeCloseTo(expectedHeightMm, 0);
   });
 });
 

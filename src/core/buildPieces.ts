@@ -1,6 +1,5 @@
 import type { Manifold } from 'manifold-3d';
 import { BASE, type Design, type Prop } from './design';
-import { DEFAULT_PRINT_SCALE } from './printScale';
 import { exteriorOf, hasCoincidentVertices, loadManifold } from '../geometry/manifold';
 import type { PrintPieces, Solid } from '../geometry/solid';
 import { solidify, VOXEL_MM } from '../geometry/solidify';
@@ -13,9 +12,9 @@ import type { GameDataProvider } from '../gameData/provider';
  */
 export async function buildPieces(design: Design, gameData: GameDataProvider): Promise<PrintPieces> {
   const wasm = await loadManifold();
-  const base = await buildBase(design.base.props, gameData);
+  const base = await buildBase(design.base.props, gameData, design.printScale);
   const gameModel = await gameData.assembleCharacter(design.character);
-  const figure = solidify(wasm, gameModel.meshes, DEFAULT_PRINT_SCALE);
+  const figure = solidify(wasm, gameModel.meshes, design.printScale);
   let standing: Manifold;
   try {
     standing = figure.translate(0, 0, BASE.height - figure.boundingBox().min[2]);
@@ -26,7 +25,11 @@ export async function buildPieces(design: Design, gameData: GameDataProvider): P
   return { base, figure: figureSolid };
 }
 
-export async function buildBase(props: Prop[], gameData: GameDataProvider): Promise<Solid> {
+export async function buildBase(
+  props: Prop[],
+  gameData: GameDataProvider,
+  printScale: number,
+): Promise<Solid> {
   const wasm = await loadManifold();
   const { Manifold } = wasm;
   const { diameter, height, bevel } = BASE;
@@ -39,7 +42,7 @@ export async function buildBase(props: Prop[], gameData: GameDataProvider): Prom
   try {
     for (const prop of props) {
       const gameModel = await gameData.loadProp(prop.id);
-      const solid = solidify(wasm, gameModel.meshes, DEFAULT_PRINT_SCALE * prop.scale);
+      const solid = solidify(wasm, gameModel.meshes, printScale * prop.scale);
       const { min, max } = solid.boundingBox();
       const centred = solid.translate(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]);
       const rotated = centred.rotate(0, 0, prop.rotationDeg);

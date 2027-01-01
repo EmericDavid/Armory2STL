@@ -40,7 +40,19 @@
         overflow: hidden; white-space: nowrap; border-radius: 0; }
       #results canvas { display: block; width: 100%; cursor: grab; }
       #results canvas:active { cursor: grabbing; }
-      #search button { flex-shrink: 0; }
+      #search button, #custom-scale button { flex-shrink: 0; }
+      #scale-readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+        margin: 10px 0; }
+      .metric { background: #303138; border-radius: 6px; padding: 8px 10px; }
+      .metric span { display: block; color: #b7bac5; font-size: 12px; }
+      .metric strong { display: block; margin-top: 2px; font-size: 15px; color: white; }
+      #scale-presets { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+      button.preset { display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+        text-align: left; padding: 9px 10px; }
+      button.preset strong { font-size: 13px; color: white; }
+      button.preset span { font-size: 12px; color: #d6dae6; line-height: 1.3; }
+      button.preset .cons { color: #f0d0c8; }
+      #custom-scale .row { align-items: flex-end; }
     </style>
   </head>
   <body>
@@ -54,11 +66,35 @@
     </main>
     <aside aria-label="Base editor">
       <fieldset id="editor" disabled>
-        <div class="row">
-          <h1>Base Props</h1>
-          <button id="choose">Choose folder</button>
-        </div>
-        <p id="install"></p>
+        <section style="margin-top: 0; padding-top: 0; border-top: 0;">
+          <h1>Print Scale</h1>
+          <div id="scale-readouts" aria-live="polite">
+            <div class="metric">
+              <span>Figure height</span>
+              <strong id="figure-height">–</strong>
+            </div>
+            <div class="metric">
+              <span>Base size</span>
+              <strong id="base-size">–</strong>
+            </div>
+          </div>
+          <div id="scale-presets" role="group" aria-label="Print Scale presets"></div>
+          <form id="custom-scale">
+            <label for="scale-value">Custom Print Scale (mm per yard)</label>
+            <div class="row" style="margin-top: 4px;">
+              <input id="scale-value" type="number" step="any" required />
+              <button class="primary">Apply</button>
+            </div>
+            <p id="scale-hint"></p>
+          </form>
+        </section>
+        <section>
+          <div class="row">
+            <h2>Base Props</h2>
+            <button id="choose">Choose folder</button>
+          </div>
+          <p id="install"></p>
+        </section>
         <section>
           <h2>On the Base</h2>
           <p id="empty">Place a Prop from the search results.</p>

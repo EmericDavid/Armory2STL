@@ -4,9 +4,14 @@ import { readZip } from '../testSupport/printFiles';
 import type { Design } from './design';
 import { loadDesign, serializeDesign } from './designFile';
 import { exportStlZip } from './exportStlZip';
+import { DEFAULT_PRINT_SCALE, printScaleForHumanMaleHeight } from './printScale';
 
 const prop = { id: 1, xMm: 8, yMm: -2, rotationDeg: 31, scale: 0.75 };
-const design: Design = { character: { raceId: 1, bodyType: 1 }, base: { props: [prop] } };
+const design: Design = {
+  character: { raceId: 1, bodyType: 1 },
+  base: { props: [prop] },
+  printScale: printScaleForHumanMaleHeight(32),
+};
 
 describe('saving, loading and exporting a Design', () => {
   // Both exports and the loaded preview each remesh the full Figure.
@@ -31,20 +36,41 @@ describe('saving, loading and exporting a Design', () => {
     const designWithAssets = {
       base: { props: [{ ...prop, meshes: ['synthetic'] }] },
       character: { ...design.character, texture: 'synthetic texture' },
+      printScale: design.printScale,
       geometry: [0, 0, 0],
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 2,
+      version: 3,
       character: { raceId: 1, bodyType: 1 },
       base: { props: [prop] },
+      printScale: design.printScale,
     });
   });
 
-  it('opens a version 1 Design with a plain Base', async () => {
+  it('opens a version 1 Design with a plain Base and the default Print Scale', async () => {
     const file = '{"version":1,"character":{"raceId":1,"bodyType":0}}';
     const loaded = await loadDesign(file, createFakeGameDataProvider());
     expect(loaded.design.base.props).toEqual([]);
+    expect(loaded.design.printScale).toBeCloseTo(DEFAULT_PRINT_SCALE);
+  });
+
+  it('opens a version 2 Design with its Props and the default Print Scale', async () => {
+    const file = JSON.stringify({ version: 2, character: { raceId: 1, bodyType: 0 }, base: { props: [prop] } });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.base.props).toEqual([prop]);
+    expect(loaded.design.printScale).toBeCloseTo(DEFAULT_PRINT_SCALE);
+  });
+
+  it.each([0, -10, '54', null])(
+    'rejects invalid Print Scale %o before building the preview', async (printScale) => {
+      const file = JSON.stringify({ version: 3, ...design, printScale });
+      await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Print Scale/);
+    },
+  );
+
+  it('rejects non-finite Print Scale when serializing a Design', () => {
+    expect(() => serializeDesign({ ...design, printScale: Number.NaN })).toThrow(/Print Scale/);
   });
 
   it('identifies an unavailable Prop instead of silently opening a plain Base', async () => {
@@ -54,16 +80,16 @@ describe('saving, loading and exporting a Design', () => {
 
   it.each([{ id: -1 }, { scale: 0 }, { xMm: null }, { rotationDeg: '90' }])(
     'rejects invalid Prop choices %o before building the preview', async (invalid) => {
-      const file = JSON.stringify({ version: 2, ...design, base: { props: [{ ...prop, ...invalid }] } });
+      const file = JSON.stringify({ version: 3, ...design, base: { props: [{ ...prop, ...invalid }] } });
       await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Prop/);
     },
   );
 
-  it.each([0, 3])('explains why format version %i cannot be opened', async (version) => {
+  it.each([0, 4])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 and 2.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 3.`);
   });
 
   it.each([
