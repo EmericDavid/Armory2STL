@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { PrintPieces, Solid } from '../geometry/solid';
 import type { Armory2StlApi } from '../shared/api';
+import { baseSizeEditor } from './baseSizeEditor';
 import { printScaleEditor } from './printScaleEditor';
 import { propEditor } from './propEditor';
 
@@ -67,20 +68,24 @@ function showPiece(name: keyof PrintPieces, solid: Solid): void {
 }
 
 let lastPieces: PrintPieces | undefined;
-const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces));
-const editor = propEditor(scene, controls, runAction, (base) => {
+function updateBase(base: Solid): void {
   showPiece('base', base);
   if (lastPieces) {
     lastPieces = { base, figure: lastPieces.figure };
     scaleEditor.showReadouts(lastPieces);
   }
-});
+}
+
+const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces));
+const baseEditor = baseSizeEditor(runAction, updateBase);
+const editor = propEditor(scene, controls, runAction, updateBase);
 
 function showPieces(pieces: PrintPieces): void {
   lastPieces = pieces;
   showPiece('base', pieces.base);
   showPiece('figure', pieces.figure);
   scaleEditor.showReadouts(pieces);
+  baseEditor.showFigure(pieces.figure);
 }
 
 function resize(): void {
@@ -123,6 +128,7 @@ openButton.addEventListener('click', () => {
 
     showPieces(opened.pieces);
     scaleEditor.showPrintScale(opened.printScale);
+    baseEditor.showBaseSize(opened.baseSizeId);
     editor.showProps(opened.props);
     return `Opened ${opened.path}`;
   });
@@ -145,6 +151,7 @@ await runAction('Building the Figure…', 'Could not build the Figure.', async (
   const current = await window.armory2stl.buildPieces();
   showPieces(current.pieces);
   scaleEditor.showPrintScale(current.printScale);
+  baseEditor.showBaseSize(current.baseSizeId);
   editor.showInstall(current.install);
   editor.showProps(current.props);
   return '';

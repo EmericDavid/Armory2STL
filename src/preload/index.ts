@@ -6,6 +6,7 @@ const api: Armory2StlApi = {
   chooseInstall: () => ipcRenderer.invoke(IPC.chooseInstall),
   searchProps: (query, start) => ipcRenderer.invoke(IPC.searchProps, query, start),
   setProps: (props) => ipcRenderer.invoke(IPC.setProps, props),
+  setBaseSize: (sizeId) => ipcRenderer.invoke(IPC.setBaseSize, sizeId),
   setPrintScale: (printScale) => ipcRenderer.invoke(IPC.setPrintScale, printScale),
   saveDesign: () => ipcRenderer.invoke(IPC.saveDesign),
   openDesign: () => ipcRenderer.invoke(IPC.openDesign),

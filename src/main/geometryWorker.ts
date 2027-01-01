@@ -1,4 +1,5 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
+import type { BaseSizeId } from '../core/baseSize';
 import { buildBase, buildPieces } from '../core/buildPieces';
 import type { Prop } from '../core/design';
 import { loadDesign } from '../core/designFile';
@@ -8,8 +9,10 @@ import type { GameDataProvider } from '../gameData/provider';
 
 const operations = {
   buildPieces, loadDesign, exportPrintFiles,
-  buildBase: ({ props, printScale }: { props: Prop[]; printScale: number }, data: GameDataProvider) =>
-    buildBase(props, data, printScale),
+  buildBase: (
+    { sizeId, props, printScale }: { sizeId: BaseSizeId; props: Prop[]; printScale: number },
+    data: GameDataProvider,
+  ) => buildBase(sizeId, props, data, printScale),
   searchProps: ({ query, start }: { query: string; start: number }, data: GameDataProvider) =>
     data.searchProps(query, start),
 };

@@ -1,3 +1,5 @@
+import { BASE_PROFILE, type BaseSizeId } from './baseSize';
+
 /**
  * A Design is everything the user chose for one figurine. It holds choices
  * only (IDs and settings), never geometry or game assets.
@@ -6,13 +8,17 @@
  */
 export interface Design {
   character: Character;
-  base: { props: Prop[] };
+  base: {
+    /** Standard Base preset ID, or null to follow the automatic size suggestion. */
+    sizeId: BaseSizeId | null;
+    props: Prop[];
+  };
   /** Print Scale in millimetres per game yard; one ratio applies to every Figure. */
   printScale: number;
 }
 
-/** Dimensions of the current round Base in millimetres. */
-export const BASE = { diameter: 32, height: 4, bevel: 1 } as const;
+/** Shared vertical profile of every standard Base, in millimetres. */
+export const BASE = BASE_PROFILE;
 
 /** One placement of a Prop, centred on the Base in mm, rotated about Z. */
 export interface Prop {

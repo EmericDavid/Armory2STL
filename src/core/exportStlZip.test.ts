@@ -1,21 +1,29 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Design } from './design';
+import { BASE_SIZES } from './baseSize';
+import { BASE, type Design } from './design';
 import { exportStlZip } from './exportStlZip';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
 import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
 import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
-const humanMale: Design = { character: { raceId: 1, bodyType: 0 }, base: { props: [] }, printScale: DEFAULT_PRINT_SCALE };
+const humanMale: Design = {
+  character: { raceId: 1, bodyType: 0 },
+  base: { sizeId: null, props: [] },
+  printScale: DEFAULT_PRINT_SCALE,
+};
 
 describe('exporting a Design as a zip of STLs', () => {
   it('solidifies two open crates and fuses both transformed Props into one watertight Base', async () => {
     const design: Design = {
       ...humanMale,
-      base: { props: [
-        { id: 1, xMm: 10, yMm: 3, rotationDeg: 90, scale: 1 },
-        { id: 1, xMm: -9, yMm: 0, rotationDeg: 0, scale: 0.5 },
-      ] },
+      base: {
+        sizeId: 'round-32',
+        props: [
+          { id: 1, xMm: 10, yMm: 3, rotationDeg: 90, scale: 1 },
+          { id: 1, xMm: -9, yMm: 0, rotationDeg: 0, scale: 0.5 },
+        ],
+      },
     };
     const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
     expect([...files.keys()].sort()).toEqual(['Base.stl', 'Figure.stl']);
@@ -54,7 +62,7 @@ describe('exporting a Design as a zip of STLs', () => {
     const base = bounds(readBinaryStl(entries.get('Base.stl')!));
     const figure = bounds(readBinaryStl(entries.get('Figure.stl')!));
 
-    // The fixed round Base of this first version: 32 mm across, resting on the plate.
+    // At the default Print Scale the human male auto-suggests the 32 mm round Base, resting on z = 0.
     expect(base.max[0] - base.min[0]).toBeCloseTo(32, 1);
     expect(base.max[1] - base.min[1]).toBeCloseTo(32, 1);
     expect(base.min[2]).toBeCloseTo(0, 3);
@@ -79,13 +87,101 @@ describe('exporting a Design as a zip of STLs', () => {
   });
 
   it.each([
-    ['32 mm preset', printScaleForHumanMaleHeight(32), 32],
-    ['75 mm preset', printScaleForHumanMaleHeight(75), 75],
-    ['custom scale', 20, 20 * HUMAN_MALE_HEIGHT_YARDS],
-  ])('scales the exported Figure height to match the %s', { timeout: 15_000 }, async (_label, printScale, expectedHeightMm) => {
+    ['32 mm preset', printScaleForHumanMaleHeight(32), 32, 25],
+    ['75 mm preset', printScaleForHumanMaleHeight(75), 75, 40],
+    ['custom scale', 20, 20 * HUMAN_MALE_HEIGHT_YARDS, 25],
+  ])('scales the exported Figure height and suggests the smallest fitting Base for the %s', { timeout: 15_000 }, async (_label, printScale, expectedHeightMm, expectedBaseMm) => {
     const files = readZip(await exportStlZip({ ...humanMale, printScale }, createFakeGameDataProvider()));
+    const base = bounds(readBinaryStl(files.get('Base.stl')!));
     const figure = bounds(readBinaryStl(files.get('Figure.stl')!));
     expect(figure.max[2] - figure.min[2]).toBeCloseTo(expectedHeightMm, 0);
+    expect(base.max[0] - base.min[0]).toBeCloseTo(expectedBaseMm, 1);
+    expect(base.max[1] - base.min[1]).toBeCloseTo(expectedBaseMm, 1);
+  });
+
+  it.each(BASE_SIZES.map((size) => [size.id, size] as const))(
+    'exports a watertight, uniformly beveled %s Base with the exact dimensions',
+    { timeout: 15_000 },
+    async (_id, size) => {
+      const files = readZip(await exportStlZip(
+        { ...humanMale, base: { sizeId: size.id, props: [] } },
+        createFakeGameDataProvider(),
+      ));
+      const base = readBinaryStl(files.get('Base.stl')!);
+      expectSingleSolid(base);
+      const outer = bounds(base);
+      expect(outer.min[2]).toBeCloseTo(0, 3);
+      expect(outer.max[2]).toBeCloseTo(BASE.height, 3);
+      expect(outer.max[0] - outer.min[0]).toBeCloseTo(size.widthMm, 2);
+      expect(outer.max[1] - outer.min[1]).toBeCloseTo(size.depthMm, 2);
+
+      // The flat top face sits inset by BASE.bevel all around the perimeter.
+      const topVertices = base.vertices.filter((_, i, v) => Math.abs(v[i - i % 3 + 2]! - BASE.height) < 1e-3);
+      const top = bounds({ vertices: topVertices, triangles: [] });
+      expect(top.max[0] - top.min[0]).toBeCloseTo(size.widthMm - 2 * BASE.bevel, 2);
+      expect(top.max[1] - top.min[1]).toBeCloseTo(size.depthMm - 2 * BASE.bevel, 2);
+
+      // Every bottom perimeter vertex lies on the chosen circular or elliptical outline.
+      const rx = size.widthMm / 2;
+      const ry = size.depthMm / 2;
+      let bottomRimCount = 0;
+      for (let i = 0; i < base.vertices.length; i += 3) {
+        const x = base.vertices[i]!;
+        const y = base.vertices[i + 1]!;
+        const z = base.vertices[i + 2]!;
+        if (Math.abs(z) < 1e-3 && Math.hypot(x, y) > 1e-3) {
+          bottomRimCount++;
+          expect((x * x) / (rx * rx) + (y * y) / (ry * ry)).toBeCloseTo(1, 3);
+        }
+      }
+      expect(bottomRimCount).toBeGreaterThanOrEqual(48);
+
+      // Every top perimeter vertex sits one bevel width (BASE.bevel) inside the outer ellipse.
+      let topRimCount = 0;
+      for (let i = 0; i < topVertices.length; i += 3) {
+        const u = Math.abs(topVertices[i]!);
+        const v = Math.abs(topVertices[i + 1]!);
+        if (Math.hypot(u, v) < 1e-3) continue;
+        topRimCount++;
+        let t = Math.atan2(rx * v, ry * u);
+        for (let step = 0; step < 8; step++) {
+          const cos = Math.cos(t);
+          const sin = Math.sin(t);
+          const f = (rx * rx - ry * ry) * cos * sin - u * rx * sin + v * ry * cos;
+          const df = (rx * rx - ry * ry) * (cos * cos - sin * sin) - u * rx * cos - v * ry * sin;
+          if (Math.abs(df) < 1e-12) break;
+          t = Math.max(0, Math.min(Math.PI / 2, t - f / df));
+        }
+        expect(Math.hypot(rx * Math.cos(t) - u, ry * Math.sin(t) - v)).toBeCloseTo(BASE.bevel, 3);
+      }
+      expect(topRimCount).toBeGreaterThanOrEqual(48);
+    },
+  );
+
+  it('updates the suggested Base when the Figure footprint changes', { timeout: 15_000 }, async () => {
+    const longBox = rigidPart([
+      -0.3, -0.8, 0, 0.3, -0.8, 0, 0.3, 0.8, 0, -0.3, 0.8, 0,
+      -0.3, -0.8, 0.4, 0.3, -0.8, 0.4, 0.3, 0.8, 0.4, -0.3, 0.8, 0.4,
+    ], [
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+      1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ]);
+    const provider: GameDataProvider = {
+      ...createFakeGameDataProvider(),
+      async assembleCharacter() {
+        return {
+          meshes: [longBox],
+          skeleton: [{ name: 'Root', parent: -1, pivot: [0, 0, 0] }],
+          animations: [],
+          attachments: [],
+        };
+      },
+    };
+    const files = readZip(await exportStlZip(humanMale, provider));
+    const base = bounds(readBinaryStl(files.get('Base.stl')!));
+    // At default Print Scale the box reaches roughly ±8 mm in X and ±21.5 mm in Y, fitting oval-60x35.
+    expect(base.max[0] - base.min[0]).toBeCloseTo(35, 1);
+    expect(base.max[1] - base.min[1]).toBeCloseTo(60, 1);
   });
 });
 
@@ -97,7 +193,7 @@ describe('solidifying Game Model parts for export', () => {
       for (let z = 2; z < positions.length; z += 3) positions[z] = -positions[z]!;
     }
     const prop = { id: 1, xMm: 10, yMm: 0, rotationDeg: 0, scale: 1 };
-    const files = await exportStlZip({ ...humanMale, base: { props: [prop] } }, {
+    const files = await exportStlZip({ ...humanMale, base: { sizeId: 'round-32', props: [prop] } }, {
       ...data, async loadProp() { return crate; },
     });
     expectSingleSolid(readBinaryStl(readZip(files).get('Base.stl')!));
@@ -105,13 +201,13 @@ describe('solidifying Game Model parts for export', () => {
 
   it('refuses to export a Prop detached from the Base', async () => {
     const prop = { id: 1, xMm: 23, yMm: 0, rotationDeg: 0, scale: 1 };
-    await expect(exportStlZip({ ...humanMale, base: { props: [prop] } }, createFakeGameDataProvider()))
+    await expect(exportStlZip({ ...humanMale, base: { sizeId: 'round-32', props: [prop] } }, createFakeGameDataProvider()))
       .rejects.toThrow(/Base.*disconnected/);
   });
 
   it('explains how to resize a Prop too large to remesh', async () => {
     const prop = { id: 1, xMm: 0, yMm: 0, rotationDeg: 0, scale: 1e6 };
-    await expect(exportStlZip({ ...humanMale, base: { props: [prop] } }, createFakeGameDataProvider()))
+    await expect(exportStlZip({ ...humanMale, base: { sizeId: 'round-32', props: [prop] } }, createFakeGameDataProvider()))
       .rejects.toThrow(/reduce.*scale/i);
   });
 

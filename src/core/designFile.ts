@@ -1,3 +1,4 @@
+import { DEFAULT_BASE_SIZE_ID, findBaseSize, type BaseSizeId } from './baseSize';
 import type { GameDataProvider } from '../gameData/provider';
 import type { PrintPieces } from '../geometry/solid';
 import { buildPieces } from './buildPieces';
@@ -5,8 +6,10 @@ import type { Design, Prop } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 
 /**
- * Version 3 adds printScale. Version 2 added base.props. Version 1 had only
- * version and character, so older files open with the defaults for later choices.
+ * Version 4 adds base.sizeId (a standard Base preset ID, or null for the
+ * automatic suggestion). Version 3 adds printScale. Version 2 added base.props.
+ * Version 1 had only version and character, so older files open with the
+ * defaults for later choices (the legacy fixed 32 mm round Base).
  * When adding persisted Design choices, increment the version, explicitly list
  * the new fields in the serializer, and validate them in the reader. To keep
  * an older version readable, decode its original shape and supply documented
@@ -14,7 +17,7 @@ import { DEFAULT_PRINT_SCALE } from './printScale';
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 3;
+const VERSION = 4;
 
 export function serializeDesign({ character: { raceId, bodyType }, base, printScale }: Design): string {
   const choices = {
@@ -41,9 +44,18 @@ export function readPrintScale(value: unknown): number {
   return value;
 }
 
-export function readBase(value: unknown): Design['base'] {
-  if (!isRecord(value) || !Array.isArray(value.props)) throw new Error('The Base needs a list of Props.');
-  const props = value.props.map((entry, index): Prop => {
+export function readBaseSizeId(value: unknown): BaseSizeId | null {
+  if (value === null) return null;
+  if (typeof value === 'string') {
+    const size = findBaseSize(value);
+    if (size) return size.id;
+  }
+  throw new Error('The Base size must be a standard round or oval size, or null for automatic.');
+}
+
+export function readBaseProps(value: unknown): Prop[] {
+  if (!Array.isArray(value)) throw new Error('The Base needs a list of Props.');
+  return value.map((entry, index): Prop => {
     if (!isRecord(entry)) throw new Error(`Invalid Prop at position ${index + 1}.`);
     const { id, xMm, yMm, rotationDeg, scale } = entry;
     if (!finite(id) || !Number.isSafeInteger(id) || id < 1) throw new Error('A Prop ID must be a positive integer.');
@@ -52,7 +64,14 @@ export function readBase(value: unknown): Design['base'] {
     }
     return { id, xMm, yMm, rotationDeg, scale };
   });
-  return { props };
+}
+
+export function readBase(value: unknown): Design['base'] {
+  if (!isRecord(value)) throw new Error('The Base needs a size and a list of Props.');
+  return {
+    sizeId: readBaseSizeId(value.sizeId),
+    props: readBaseProps(value.props),
+  };
 }
 
 function readDesign(json: string): Design {
@@ -79,7 +98,15 @@ function readDesign(json: string): Design {
   if (bodyType !== 0 && bodyType !== 1) {
     throw new Error('The Character body type must be 0 or 1.');
   }
-  const base = document.version === 1 ? { props: [] } : readBase(document.base);
+  let base: Design['base'];
+  if (document.version === 1) {
+    base = { sizeId: DEFAULT_BASE_SIZE_ID, props: [] };
+  } else if (document.version < 4) {
+    if (!isRecord(document.base)) throw new Error('The Base needs a list of Props.');
+    base = { sizeId: DEFAULT_BASE_SIZE_ID, props: readBaseProps(document.base.props) };
+  } else {
+    base = readBase(document.base);
+  }
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
   return { character: { raceId, bodyType }, base, printScale };
 }

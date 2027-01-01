@@ -1,9 +1,11 @@
+import type { BaseSizeId } from '../core/baseSize';
 import type { Prop } from '../core/design';
 import type { PropSearch } from '../gameData/provider';
 import type { PrintPieces, Solid } from '../geometry/solid';
 
 interface Preview {
   pieces: PrintPieces;
+  baseSizeId: BaseSizeId | null;
   props: Prop[];
   printScale: number;
 }
@@ -20,6 +22,8 @@ export interface Armory2StlApi {
   chooseInstall(): Promise<{ folder: string; base?: Solid } | null>;
   searchProps(query: string, start: number): Promise<PropSearch>;
   setProps(props: Prop[]): Promise<Solid>;
+  /** Sets the Base size override (or null for automatic suggestion) and returns the rebuilt Base. */
+  setBaseSize(sizeId: BaseSizeId | null): Promise<Solid>;
   /** Updates the Design's Print Scale and returns rebuilt pieces. */
   setPrintScale(printScale: number): Promise<PrintPieces>;
   /** Saves the current Design to a JSON file, or returns null on cancel. */
@@ -38,6 +42,7 @@ export const IPC = {
   chooseInstall: 'install:choose',
   searchProps: 'props:search',
   setProps: 'props:set',
+  setBaseSize: 'base-size:set',
   setPrintScale: 'print-scale:set',
   saveDesign: 'design:save',
   openDesign: 'design:open',
