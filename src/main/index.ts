@@ -3,14 +3,15 @@ import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { DEFAULT_BASE_SIZE_ID, type BaseSizeId } from '../core/baseSize';
 import type { BuiltPieces } from '../core/buildPieces';
-import { CENTRED, DEFAULT_CLEARANCE_MM, PLAIN_RIM, type Design } from '../core/design';
+import { CENTRED, DEFAULT_CLEARANCE_MM, PLAIN_RIM, type Character, type Design } from '../core/design';
 import {
-  readBaseProps, readBaseSizeId, readClearance, readNameOnPlate, readPlacement,
+  readBaseProps, readBaseSizeId, readCharacter, readClearance, readNameOnPlate, readPlacement,
   readPrintScale, readRemeshSettings, serializeDesign,
 } from '../core/designFile';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { DEFAULT_REMESH } from '../core/remeshSettings';
 import { findRetailInstall } from '../gameData/localProvider';
+import type { CustomizationOption } from '../gameData/provider';
 import { IPC, type Armory2StlApi, type ExportStage } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
 import { runGeometry, useInstall } from './runGeometry';
@@ -18,7 +19,7 @@ import { savePrintFiles } from './savePrintFiles';
 import { loadClearance, loadDetail, saveClearance, saveDetail } from './settings';
 
 let design: Design = {
-  character: { raceId: 1, bodyType: 0 },
+  character: { raceId: 1, bodyType: 0, choices: [] },
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: CENTRED,
@@ -79,9 +80,11 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-function preview(next: Design, built: BuiltPieces) {
+function preview(next: Design, built: BuiltPieces, customizations: CustomizationOption[]) {
   return {
     pieces: acceptPieces(next, built),
+    character: next.character,
+    customizations,
     baseSizeId: next.base.sizeId,
     nameOnPlate: next.base.nameOnPlate,
     props: next.base.props,
@@ -92,15 +95,28 @@ function preview(next: Design, built: BuiltPieces) {
   };
 }
 
+function customizationsFor(character: Character) {
+  return runGeometry('listCustomizations', { raceId: character.raceId, bodyType: character.bodyType });
+}
+
+async function buildPreviewWithRaces(next: Design) {
+  const [built, races, customizations] = await Promise.all([
+    runGeometry('buildPieces', next),
+    runGeometry('listRaces', null),
+    customizationsFor(next.character),
+  ]);
+  return { ...preview(next, built, customizations), races };
+}
+
 ipcMain.handle(IPC.buildPieces, async (): ReturnType<Armory2StlApi['buildPieces']> => {
   try {
-    return { ...preview(design, await runGeometry('buildPieces', design)), install };
+    return { ...(await buildPreviewWithRaces(design)), install };
   } catch (error) {
     if (design.remesh.voxelMm === DEFAULT_REMESH.voxelMm) throw error;
     const next = { ...design, remesh: { ...design.remesh, voxelMm: DEFAULT_REMESH.voxelMm } };
-    const built = await runGeometry('buildPieces', next).catch(() => { throw error; });
+    const recovered = await buildPreviewWithRaces(next).catch(() => { throw error; });
     const reason = error instanceof Error ? error.message : String(error);
-    return { ...preview(next, built), install, warning: `Using ${next.remesh.voxelMm} mm detail. ${reason}` };
+    return { ...recovered, install, warning: `Using ${next.remesh.voxelMm} mm detail. ${reason}` };
   }
 });
 
@@ -111,15 +127,30 @@ ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['choos
   if (result.canceled || !result.filePaths[0]) return null;
   const folder = await findRetailInstall(result.filePaths[0]);
   if (!folder) throw new Error('Choose a World of Warcraft folder with an active retail install.');
+  const previousInstall = install;
   useInstall(folder);
   try {
-    const base = design.base.props.length ? await runBuildBase(design.base) : undefined;
+    // Switching from synthetic fallback clears synthetic customization IDs that do not exist in retail data.
+    const next = previousInstall === undefined
+      ? { ...design, character: { raceId: design.character.raceId, bodyType: design.character.bodyType, choices: [] } }
+      : design;
+    const built = await buildPreviewWithRaces(next);
     install = folder;
-    return { folder, base };
+    return { folder, ...built };
   } catch (error) {
-    useInstall(install);
+    useInstall(previousInstall);
     throw error;
   }
+});
+
+ipcMain.handle(IPC.setCharacter, async (_event, value: unknown): ReturnType<Armory2StlApi['setCharacter']> => {
+  const character = readCharacter(value);
+  const next = { ...design, character };
+  const [built, customizations] = await Promise.all([
+    runGeometry('buildPieces', next),
+    customizationsFor(character),
+  ]);
+  return { pieces: acceptPieces(next, built), character, customizations };
 });
 
 ipcMain.handle(IPC.searchProps, (_event, query: string, start: number): ReturnType<Armory2StlApi['searchProps']> =>
@@ -178,7 +209,8 @@ ipcMain.handle(IPC.openDesign, async (event): ReturnType<Armory2StlApi['openDesi
   if (choice.canceled || !path) return null;
 
   const loaded = await runGeometry('loadDesign', await readFile(path, 'utf8'));
-  return { path, ...preview(loaded.design, loaded.pieces) };
+  const customizations = await customizationsFor(loaded.design.character);
+  return { path, ...preview(loaded.design, loaded.pieces, customizations) };
 });
 
 ipcMain.handle(IPC.exportFitTest, async (event): ReturnType<Armory2StlApi['exportFitTest']> => {

@@ -33,7 +33,9 @@
       p { margin: 8px 0; }
       .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
       .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
-      label input { margin-top: 4px; color: white; }
+      label input, label select { margin-top: 4px; color: white; }
+      .customizations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+        margin-top: 10px; max-height: 280px; overflow-y: auto; padding-right: 2px; }
       #remove { color: #ffb9b9; }
       #results article { background: #303138; border-radius: 8px; overflow: hidden; }
       #results button { font-size: 12px; width: 100%; padding: 8px; text-overflow: ellipsis;
@@ -70,10 +72,22 @@
       </div>
       <span id="status" role="status">Building the Figure…</span>
     </main>
-    <aside aria-label="Base editor">
+    <aside aria-label="Figurine editor">
       <fieldset id="editor" disabled>
         <section style="margin-top: 0; padding-top: 0; border-top: 0;">
-          <h1>Print Scale</h1>
+          <div class="row">
+            <h1>Character</h1>
+            <button type="button" id="choose">Choose folder</button>
+          </div>
+          <p id="install"></p>
+          <div class="grid">
+            <label>Race<select id="race-select"></select></label>
+            <label>Body type<select id="body-type-select"></select></label>
+          </div>
+          <div id="customizations" class="customizations" aria-label="Character customization"></div>
+        </section>
+        <section>
+          <h2>Print Scale</h2>
           <div id="scale-readouts" aria-live="polite">
             <div class="metric">
               <span>Figure height</span>
@@ -144,14 +158,7 @@
           </form>
         </section>
         <section>
-          <div class="row">
-            <h2>Base Props</h2>
-            <button id="choose">Choose folder</button>
-          </div>
-          <p id="install"></p>
-        </section>
-        <section>
-          <h2>On the Base</h2>
+          <h2>Props on the Base</h2>
           <p id="empty">Place a Prop from the search results.</p>
           <form id="placement" hidden>
             <select id="placed" aria-label="Selected Prop"></select>

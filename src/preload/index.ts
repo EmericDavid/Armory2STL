@@ -4,6 +4,7 @@ import { IPC, type Armory2StlApi, type ExportStage } from '../shared/api';
 const api: Armory2StlApi = {
   buildPieces: () => ipcRenderer.invoke(IPC.buildPieces),
   chooseInstall: () => ipcRenderer.invoke(IPC.chooseInstall),
+  setCharacter: (character) => ipcRenderer.invoke(IPC.setCharacter, character),
   searchProps: (query, start) => ipcRenderer.invoke(IPC.searchProps, query, start),
   setProps: (props) => ipcRenderer.invoke(IPC.setProps, props),
   setBaseSize: (sizeId) => ipcRenderer.invoke(IPC.setBaseSize, sizeId),

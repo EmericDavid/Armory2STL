@@ -8,7 +8,7 @@ import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider'
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, volume } from '../testSupport/printFiles';
 
 const design: Design = {
-  character: { raceId: 1, bodyType: 0 },
+  character: { raceId: 1, bodyType: 0, choices: [] },
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0 },

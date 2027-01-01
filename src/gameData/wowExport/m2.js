@@ -25,31 +25,45 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+import { readAFID, readAttachments, readBones, readSequences } from './skel.js';
+
 const CHUNK_MD21 = 0x3132444d;
 const CHUNK_SFID = 0x44494653;
+const CHUNK_SKID = 0x44494B53;
+const CHUNK_AFID = 0x44494641;
 const MAGIC_SKIN = 0x4E494B53;
 
-// Only the highest-detail skin supplies triangles. Never generate geometry
-// from particle emitters, ribbons, collision boxes or other model chunks.
-export async function loadStaticModel(getFile, fileDataID) {
-	const data = await getFile(fileDataID);
-	let model, skinID;
+function parseM2Chunks(data) {
+	let model = null;
+	let skinID = 0;
+	let skeletonFileID = 0;
+	let animFileIDs = [];
+
 	for (let pos = 0; pos < data.length;) {
 		const chunkID = data.readUInt32LE(pos);
 		const chunkSize = data.readUInt32LE(pos + 4);
-		const nextChunkPos = pos + 8 + chunkSize;
+		const body = pos + 8;
+		const nextChunkPos = body + chunkSize;
 		if (nextChunkPos > data.length)
 			throw new Error('Truncated M2 chunk.');
 
 		switch (chunkID) {
-			case CHUNK_MD21: model = data.subarray(pos + 8, nextChunkPos); break;
-			case CHUNK_SFID: if (chunkSize >= 4) skinID = data.readUInt32LE(pos + 8); break;
+			case CHUNK_MD21: model = data.subarray(body, nextChunkPos); break;
+			case CHUNK_SFID: if (chunkSize >= 4) skinID = data.readUInt32LE(body); break;
+			case CHUNK_SKID: if (chunkSize >= 4) skeletonFileID = data.readUInt32LE(body); break;
+			case CHUNK_AFID: animFileIDs = readAFID(data, body, chunkSize); break;
 		}
 		pos = nextChunkPos;
 	}
 	if (!model || model.toString('ascii', 0, 4) !== 'MD20' || !model.readUInt32LE(68) || !skinID)
 		throw new Error('No static M2 skin.');
+	return { model, skinID, skeletonFileID, animFileIDs };
+}
 
+// Only the highest-detail skin supplies triangles. Never generate geometry
+// from particle emitters, ribbons, collision boxes or other model chunks.
+export async function loadStaticModel(getFile, fileDataID) {
+	const { model, skinID } = parseM2Chunks(await getFile(fileDataID));
 	const mesh = parseChunk_MD21_vertices(model);
 	const indices = readSkin(await getFile(skinID), mesh.positions.length / 3);
 	const skeleton = records(model, 44, 88, (pos, i) => ({
@@ -67,6 +81,52 @@ export async function loadStaticModel(getFile, fileDataID) {
 		position: vector(model, pos + 8)
 	}));
 	return { meshes: [{ ...mesh, indices }], skeleton, animations, attachments };
+}
+
+/**
+ * Load an M2 and its primary skin with submeshes, materials, bones, sequences
+ * and attachments for Character assembly. Particle and ribbon emitters are
+ * never parsed or returned.
+ */
+export async function loadRiggedM2(getFile, fileDataID) {
+	const { model, skinID, skeletonFileID, animFileIDs } = parseM2Chunks(await getFile(fileDataID));
+	const flags = model.readUInt32LE(16);
+	const vertices = parseChunk_MD21_vertices(model);
+	const animCount = model.readUInt32LE(28);
+	const animOfs = model.readUInt32LE(32);
+	if (animCount && animOfs + animCount * 64 > model.length)
+		throw new Error('Invalid M2 animation table.');
+	const animations = animCount ? readSequences(model, 0, animCount, animOfs) : [];
+	const boneCount = model.readUInt32LE(44);
+	const boneOfs = model.readUInt32LE(48);
+	if (boneCount && boneOfs + boneCount * 88 > model.length)
+		throw new Error('Invalid M2 bone table.');
+	const bones = boneCount ? readBones(model, 0, boneCount, boneOfs, animations) : [];
+	const matCount = model.readUInt32LE(112);
+	const matOfs = model.readUInt32LE(116);
+	if (matCount && matOfs + matCount * 4 > model.length)
+		throw new Error('Invalid M2 material table.');
+	const materials = Array.from({ length: matCount }, (_, i) => ({
+		flags: model.readUInt16LE(matOfs + i * 4),
+		blendingMode: model.readUInt16LE(matOfs + i * 4 + 2),
+	}));
+	const attCount = model.readUInt32LE(240);
+	const attOfs = model.readUInt32LE(244);
+	if (attCount && attOfs + attCount * 40 > model.length)
+		throw new Error('Invalid M2 attachment table.');
+	const attachments = attCount ? readAttachments(model, 0, attCount, attOfs) : [];
+	const skin = readSkinDetailed(await getFile(skinID), vertices.positions.length / 3, materials);
+
+	return {
+		flags,
+		...vertices,
+		bones,
+		animations,
+		attachments,
+		skeletonFileID,
+		animFileIDs,
+		skin,
+	};
 }
 
 function records(data, header, stride, read) {
@@ -124,4 +184,42 @@ function readSkin(data, verticesCount) {
 			throw new Error('Invalid skin vertex.');
 	}
 	return indices;
+}
+
+function readSkinDetailed(data, verticesCount, materials) {
+	const indices = readSkin(data, verticesCount);
+	const subMeshesCount = data.readUInt32LE(28);
+	const subMeshesOfs = data.readUInt32LE(32);
+	const textureUnitsCount = data.readUInt32LE(36);
+	const textureUnitsOfs = data.readUInt32LE(40);
+	if (subMeshesCount && subMeshesOfs + subMeshesCount * 48 > data.length)
+		throw new Error('Invalid skin submesh table.');
+	if (textureUnitsCount && textureUnitsOfs + textureUnitsCount * 24 > data.length)
+		throw new Error('Invalid skin texture unit table.');
+
+	const blendModesBySubmesh = Array.from({ length: subMeshesCount }, () => []);
+	for (let i = 0; i < textureUnitsCount; i++) {
+		const pos = textureUnitsOfs + i * 24;
+		const skinSectionIndex = data.readUInt16LE(pos + 4);
+		const materialIndex = data.readUInt16LE(pos + 10);
+		if (skinSectionIndex < subMeshesCount && materialIndex < materials.length)
+			blendModesBySubmesh[skinSectionIndex].push(materials[materialIndex].blendingMode);
+	}
+
+	const subMeshes = new Array(subMeshesCount);
+	for (let i = 0; i < subMeshesCount; i++) {
+		const pos = subMeshesOfs + i * 48;
+		const submeshID = data.readUInt16LE(pos);
+		const level = data.readUInt16LE(pos + 2);
+		const triangleStart = data.readUInt16LE(pos + 8) + level * 65536;
+		const triangleCount = data.readUInt16LE(pos + 10);
+		if (triangleStart + triangleCount > indices.length)
+			throw new Error('Invalid skin submesh range.');
+		const blends = blendModesBySubmesh[i];
+		// Printable geometry uses OPAQUE (0) or ALPHA_KEY (1); skip pure glow/additive effects.
+		const printable = blends.length === 0 || blends.some(mode => mode === 0 || mode === 1);
+		subMeshes[i] = { submeshID, triangleStart, triangleCount, printable };
+	}
+
+	return { indices, subMeshes };
 }

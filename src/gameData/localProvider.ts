@@ -1,10 +1,12 @@
 import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { Box3, Vector3 } from 'three';
+import { createDbDefsStore } from './dbDefs';
 import { createFakeGameDataProvider } from './fakeProvider';
 import { propNames } from './listfile';
 import type { GameDataProvider, GameModel, PropMatch } from './provider';
 import { openCASC, retailBuild } from './wowExport/casc.js';
+import { loadCharacterTables } from './wowExport/character.js';
 import { loadStaticModel } from './wowExport/m2.js';
 
 /** Accept the shared installation directory or its retail subdirectory. */
@@ -28,26 +30,44 @@ export async function findRetailInstall(folder?: string): Promise<string | undef
 const PAGE_SIZE = 6;
 const MAX_PROP_YARDS = 6;
 
-async function openFiles(folder: string, cacheDir: string) {
-  const [getFile, names] = await Promise.all([openCASC(folder), propNames(cacheDir)]);
-  return { getFile, names };
-}
-
-/** Lazy so a plain Design still works without an install or a downloaded listfile. */
+/** Lazy so a plain Design still works without an install, listfile or table definitions. */
 export function createLocalGameDataProvider(folder: string | undefined, cacheDir: string): GameDataProvider {
-  let local: ReturnType<typeof openFiles> | undefined;
-  function files() {
-    if (!folder) throw new Error('Choose a retail World of Warcraft folder to use Props.');
-    local ??= openFiles(folder, cacheDir).catch((error: unknown) => {
-      local = undefined;
+  const fake = createFakeGameDataProvider();
+  const dbDefs = createDbDefsStore(cacheDir);
+
+  let cascPromise: ReturnType<typeof openCASC> | undefined;
+  let propNamesPromise: ReturnType<typeof propNames> | undefined;
+  let charactersPromise: ReturnType<typeof loadCharacterTables> | undefined;
+
+  function casc() {
+    if (!folder) throw new Error('Choose a retail World of Warcraft folder to use game Characters and Props.');
+    cascPromise ??= openCASC(folder, cacheDir).catch((error: unknown) => {
+      cascPromise = undefined;
       throw error;
     });
-    return local;
+    return cascPromise;
+  }
+
+  function names() {
+    if (!folder) throw new Error('Choose a retail World of Warcraft folder to use Props.');
+    propNamesPromise ??= propNames(cacheDir).catch((error: unknown) => {
+      propNamesPromise = undefined;
+      throw error;
+    });
+    return propNamesPromise;
+  }
+
+  function characters() {
+    charactersPromise ??= casc().then((getFile) => loadCharacterTables(getFile, dbDefs)).catch((error: unknown) => {
+      charactersPromise = undefined;
+      throw error;
+    });
+    return charactersPromise;
   }
 
   async function loadProp(id: number): Promise<GameModel> {
-    const { names, getFile } = await files();
-    if (!names.has(id)) throw new Error(`Prop ID ${id} is missing from the Prop list.`);
+    const [getFile, propMap] = await Promise.all([casc(), names()]);
+    if (!propMap.has(id)) throw new Error(`Prop ID ${id} is missing from the Prop list.`);
     try {
       const gameModel = await loadStaticModel(getFile, id);
       const bounds = new Box3().setFromArray(gameModel.meshes[0]!.positions);
@@ -61,15 +81,25 @@ export function createLocalGameDataProvider(folder: string | undefined, cacheDir
   }
 
   return {
-    // Character assembly arrives with ticket 14.
-    assembleCharacter: createFakeGameDataProvider().assembleCharacter,
+    async listRaces() {
+      if (!folder) return fake.listRaces();
+      return (await characters()).listRaces();
+    },
+    async listCustomizations(raceId, bodyType) {
+      if (!folder) return fake.listCustomizations(raceId, bodyType);
+      return (await characters()).listCustomizations(raceId, bodyType);
+    },
+    async assembleCharacter(character) {
+      if (!folder) return fake.assembleCharacter(character);
+      return (await characters()).assembleCharacter(character);
+    },
     loadProp,
     async searchProps(query, start = 0) {
-      const { names } = await files();
+      const propMap = await names();
       const term = query.toLowerCase().trim();
       const results: PropMatch[] = [];
       let index = 0;
-      for (const [id, fileName] of names) {
+      for (const [id, fileName] of propMap) {
         const current = index++;
         if (current < start || !fileName.includes(term)) continue;
         try {

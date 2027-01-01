@@ -8,8 +8,9 @@ import { DEFAULT_PRINT_SCALE, printScaleForHumanMaleHeight } from './printScale'
 
 const prop = { id: 1, xMm: 8, yMm: -2, rotationDeg: 31, scale: 0.75 };
 const legacyBase = { sizeId: 'oval-60x35', props: [prop] } as const;
+const legacyCharacter = { raceId: 1, bodyType: 1 } as const;
 const design: Design = {
-  character: { raceId: 1, bodyType: 1 },
+  character: { raceId: 1, bodyType: 1, choices: [1002, 1012] },
   base: { sizeId: 'oval-60x35', props: [prop], nameOnPlate: { text: 'Brígida', style: 'raised' } },
   placement: { xMm: -3, yMm: 1.25, rotationDeg: 37 },
   clearanceMm: 0.23,
@@ -30,10 +31,17 @@ describe('saving, loading and exporting a Design', () => {
   });
 
   it('identifies the missing race when the game data cannot assemble the saved Character', async () => {
-    const unavailableRace: Design = { ...design, character: { raceId: 9999, bodyType: 0 } };
+    const unavailableRace: Design = { ...design, character: { raceId: 9999, bodyType: 0, choices: [] } };
 
     await expect(loadDesign(serializeDesign(unavailableRace), createFakeGameDataProvider()))
       .rejects.toThrow('Character race ID 9999 is missing from the game data.');
+  });
+
+  it('identifies an unavailable customization choice ID instead of dropping it', async () => {
+    const unavailableChoice: Design = { ...design, character: { raceId: 1, bodyType: 0, choices: [99999] } };
+
+    await expect(loadDesign(serializeDesign(unavailableChoice), createFakeGameDataProvider()))
+      .rejects.toThrow(/choice ID 99999/);
   });
 
   it('preserves an automatic Base choice (null) across save and reload', async () => {
@@ -56,11 +64,11 @@ describe('saving, loading and exporting a Design', () => {
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 7,
+      version: 8,
       placement: design.placement,
       clearanceMm: 0.23,
       remesh: { voxelMm: 0.075, smoothing: true },
-      character: { raceId: 1, bodyType: 1 },
+      character: { raceId: 1, bodyType: 1, choices: [1002, 1012] },
       base: design.base,
       printScale: design.printScale,
     });
@@ -124,9 +132,10 @@ describe('saving, loading and exporting a Design', () => {
 
   it('opens version 4 centred and unrotated with 0.15 mm clearance per side', async () => {
     const file = JSON.stringify({
-      version: 4, character: design.character, base: legacyBase, printScale: design.printScale,
+      version: 4, character: legacyCharacter, base: legacyBase, printScale: design.printScale,
     });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.character.choices).toEqual([]);
     expect(loaded.design.placement).toEqual({ xMm: 0, yMm: 0, rotationDeg: 0 });
     expect(loaded.design.clearanceMm).toBe(0.15);
     expect(loaded.design.base.nameOnPlate).toEqual(PLAIN_RIM);
@@ -134,34 +143,52 @@ describe('saving, loading and exporting a Design', () => {
 
   it('opens version 5 at 0.1 mm with smoothing off', async () => {
     const file = JSON.stringify({
-      version: 5, character: design.character, base: legacyBase, printScale: design.printScale,
+      version: 5, character: legacyCharacter, base: legacyBase, printScale: design.printScale,
       placement: design.placement, clearanceMm: design.clearanceMm,
     });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
     expect(loaded.design).toEqual({
-      ...design, base: { ...design.base, nameOnPlate: PLAIN_RIM }, remesh: { voxelMm: 0.1, smoothing: false },
+      ...design,
+      character: { ...legacyCharacter, choices: [] },
+      base: { ...design.base, nameOnPlate: PLAIN_RIM },
+      remesh: { voxelMm: 0.1, smoothing: false },
     });
   });
 
   it('opens version 6 with a plain rim and preserves the surface settings', async () => {
-    const file = JSON.stringify({ version: 6, ...design, base: legacyBase });
+    const file = JSON.stringify({ version: 6, ...design, character: legacyCharacter, base: legacyBase });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.character.choices).toEqual([]);
     expect(loaded.design.base.nameOnPlate).toEqual({ text: '', style: 'cut-in' });
     expect(loaded.design.remesh).toEqual(design.remesh);
   });
 
+  it('opens version 7 with default customization choices and preserves the Name on the plate', async () => {
+    const file = JSON.stringify({ version: 7, ...design, character: legacyCharacter });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.character).toEqual({ raceId: 1, bodyType: 1, choices: [] });
+    expect(loaded.design.base.nameOnPlate).toEqual(design.base.nameOnPlate);
+  });
+
+  it.each([undefined, '1002', [-1], [1.5], [1002, 1002]])(
+    'rejects invalid Character customization choices %o before building the preview', async (choices) => {
+      const file = JSON.stringify({ version: 8, ...design, character: { raceId: 1, bodyType: 0, choices } });
+      await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/customization choice/);
+    },
+  );
+
   it.each([undefined, { text: 42, style: 'cut-in' }, { text: 'Ada', style: 'paint' }])(
     'rejects invalid Name on the plate choices %o', async (nameOnPlate) => {
-      const file = JSON.stringify({ version: 7, ...design, base: { ...design.base, nameOnPlate } });
+      const file = JSON.stringify({ version: 7, ...design, character: legacyCharacter, base: { ...design.base, nameOnPlate } });
       await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Name on the plate/);
     },
   );
 
-  it.each([0, 8])('explains why format version %i cannot be opened', async (version) => {
+  it.each([0, 9])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 7.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 8.`);
   });
 
   it.each([undefined, { voxelMm: 0.01, smoothing: false }, { voxelMm: 0.1, smoothing: 'false' }])(

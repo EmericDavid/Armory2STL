@@ -3,12 +3,13 @@ import type { GameDataProvider } from '../gameData/provider';
 import { buildPieces, type BuiltPieces } from './buildPieces';
 import {
   CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, PLAIN_RIM,
-  type Design, type NameOnPlate, type Placement, type Prop,
+  type Character, type Design, type NameOnPlate, type Placement, type Prop,
 } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSettings';
 
 /**
+ * Version 8 adds Character customization choice IDs. Older files open with default choices.
  * Version 7 adds the Name on the plate. Older files open with a plain rim.
  * Version 6 adds voxel detail and smoothing. Older files use 0.1 mm with smoothing off.
  * Version 5 adds Figure placement and clearance. Earlier versions open
@@ -24,12 +25,12 @@ import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSetti
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 7;
+const VERSION = 8;
 
-export function serializeDesign({ character: { raceId, bodyType }, base, printScale, placement, clearanceMm, remesh }: Design): string {
+export function serializeDesign({ character, base, printScale, placement, clearanceMm, remesh }: Design): string {
   const choices = {
     version: VERSION,
-    character: { raceId, bodyType },
+    character: readCharacter(character, VERSION),
     base: readBase(base, VERSION),
     printScale: readPrintScale(printScale),
     placement: readPlacement(placement),
@@ -37,6 +38,34 @@ export function serializeDesign({ character: { raceId, bodyType }, base, printSc
     remesh: readRemeshSettings(remesh),
   };
   return `${JSON.stringify(choices, null, 2)}\n`;
+}
+
+export function readCharacter(value: unknown, version = VERSION): Character {
+  if (!isRecord(value)) throw new Error('The Design file needs a Character.');
+  const { raceId, bodyType } = value;
+  if (typeof raceId !== 'number' || !Number.isSafeInteger(raceId) || raceId < 1) {
+    throw new Error('The Character race ID must be a positive integer.');
+  }
+  if (bodyType !== 0 && bodyType !== 1) {
+    throw new Error('The Character body type must be 0 or 1.');
+  }
+  if (version < 8) return { raceId, bodyType, choices: [] };
+  if (!Array.isArray(value.choices)) {
+    throw new Error('The Character needs a list of customization choice IDs.');
+  }
+  const seen = new Set<number>();
+  const choices: number[] = [];
+  for (const choiceId of value.choices) {
+    if (typeof choiceId !== 'number' || !Number.isSafeInteger(choiceId) || choiceId < 1) {
+      throw new Error('Each Character customization choice ID must be a positive integer.');
+    }
+    if (seen.has(choiceId)) {
+      throw new Error(`Duplicate Character customization choice ID ${choiceId}.`);
+    }
+    seen.add(choiceId);
+    choices.push(choiceId);
+  }
+  return { raceId, bodyType, choices };
 }
 
 export function readRemeshSettings(value: unknown): RemeshSettings {
@@ -132,21 +161,13 @@ function readDesign(json: string): Design {
     throw new Error(`Unsupported Design format version ${document.version}. This app supports versions 1 to ${VERSION}.`);
   }
 
-  const { character } = document;
-  if (!isRecord(character)) throw new Error('The Design file needs a Character.');
-  const { raceId, bodyType } = character;
-  if (typeof raceId !== 'number' || !Number.isSafeInteger(raceId) || raceId < 1) {
-    throw new Error('The Character race ID must be a positive integer.');
-  }
-  if (bodyType !== 0 && bodyType !== 1) {
-    throw new Error('The Character body type must be 0 or 1.');
-  }
+  const character = readCharacter(document.character, document.version);
   const base = readBase(document.base, document.version);
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
   const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement);
   const clearanceMm = document.version < 5 ? DEFAULT_CLEARANCE_MM : readClearance(document.clearanceMm);
   const remesh = document.version < 6 ? { ...DEFAULT_REMESH } : readRemeshSettings(document.remesh);
-  return { character: { raceId, bodyType }, base, printScale, placement, clearanceMm, remesh };
+  return { character, base, printScale, placement, clearanceMm, remesh };
 }
 
 /** Loads the choices and builds their preview, surfacing missing game data before the Design is opened. */

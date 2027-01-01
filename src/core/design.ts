@@ -51,10 +51,15 @@ export interface Prop extends Placement {
   scale: number;
 }
 
+/** Body type, as the game numbers them (0 = Body 1, 1 = Body 2). */
+export type BodyType = 0 | 1;
+
 /** A player Character, as the game data describes it: IDs only. */
 export interface Character {
   /** Playable race ID (ChrRaces). */
   raceId: number;
   /** Body type, as the game numbers them. */
-  bodyType: 0 | 1;
+  bodyType: BodyType;
+  /** Selected ChrCustomizationChoice IDs. Empty uses the race and body type defaults. */
+  choices: number[];
 }

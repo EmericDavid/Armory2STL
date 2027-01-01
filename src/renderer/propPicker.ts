@@ -95,7 +95,7 @@ export function propPicker(run: RunAction, place: (match: PropMatch, scale: numb
   };
   return (folder?: string) => {
     clear();
-    document.getElementById('install')!.textContent = folder ?? 'Choose your retail World of Warcraft folder to use Props.';
+    document.getElementById('install')!.textContent = folder ?? 'Choose your retail World of Warcraft folder to use game Characters and Props.';
     query.disabled = form.querySelector('button')!.disabled = !folder;
     hint.textContent = 'The first search downloads a community list of file names.';
   };

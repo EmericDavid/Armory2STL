@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { PrintPieces, Solid } from '../geometry/solid';
 import type { PreviewPieces } from '../core/buildPieces';
-import type { Armory2StlApi, ExportStage } from '../shared/api';
+import type { Armory2StlApi, ExportStage, Preview } from '../shared/api';
 import { baseSizeEditor } from './baseSizeEditor';
+import { characterEditor } from './characterEditor';
 import { figureEditor } from './figureEditor';
 import { nameOnPlateEditor } from './nameOnPlateEditor';
 import { printScaleEditor } from './printScaleEditor';
@@ -20,6 +21,7 @@ const view = document.getElementById('view')!;
 const openButton = document.getElementById('open-design') as HTMLButtonElement;
 const saveButton = document.getElementById('save-design') as HTMLButtonElement;
 const exportButton = document.getElementById('export') as HTMLButtonElement;
+const chooseInstallButton = document.getElementById('choose') as HTMLButtonElement;
 const status = document.getElementById('status')!;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -80,6 +82,7 @@ function updateBase(base: Solid): void {
   }
 }
 
+const character = characterEditor(runAction, (pieces) => showPieces(pieces));
 const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces));
 const baseEditor = baseSizeEditor(runAction, updateBase);
 const plate = nameOnPlateEditor(runAction, updateBase);
@@ -93,6 +96,17 @@ function showPieces(pieces: PreviewPieces): void {
   showPiece('figure', pieces.figure);
   scaleEditor.showReadouts(pieces);
   baseEditor.showFigure(pieces.figure, pieces.suggested);
+}
+
+function showDesignPreview(state: Preview): void {
+  showPieces(state.pieces);
+  character.show(state.character, state.customizations);
+  scaleEditor.showPrintScale(state.printScale);
+  baseEditor.showBaseSize(state.baseSizeId);
+  plate.show(state.nameOnPlate);
+  figure.show(state.placement, state.clearanceMm);
+  surface.show(state.remesh);
+  editor.showProps(state.props);
 }
 
 function resize(): void {
@@ -128,18 +142,22 @@ function savedStatus(path: string | null): string {
   return path ? `Saved ${path}` : '';
 }
 
+chooseInstallButton.addEventListener('click', () => {
+  void runAction('Choosing an install…', 'Could not use that folder.', async () => {
+    const chosen = await window.armory2stl.chooseInstall();
+    if (!chosen) return '';
+    character.showRaces(chosen.races);
+    editor.showInstall(chosen.folder);
+    showDesignPreview(chosen);
+    return '';
+  });
+});
+
 openButton.addEventListener('click', () => {
   void runAction('Opening Design…', 'Could not open the Design.', async () => {
     const opened = await window.armory2stl.openDesign();
     if (!opened) return '';
-
-    showPieces(opened.pieces);
-    scaleEditor.showPrintScale(opened.printScale);
-    baseEditor.showBaseSize(opened.baseSizeId);
-    plate.show(opened.nameOnPlate);
-    figure.show(opened.placement, opened.clearanceMm);
-    surface.show(opened.remesh);
-    editor.showProps(opened.props);
+    showDesignPreview(opened);
     return `Opened ${opened.path}`;
   });
 });
@@ -194,13 +212,8 @@ exportButton.addEventListener('click', () => {
 
 await runAction('Building the Figure…', 'Could not build the Figure.', async () => {
   const current = await window.armory2stl.buildPieces();
-  showPieces(current.pieces);
-  scaleEditor.showPrintScale(current.printScale);
-  baseEditor.showBaseSize(current.baseSizeId);
-  plate.show(current.nameOnPlate);
-  figure.show(current.placement, current.clearanceMm);
-  surface.show(current.remesh);
+  character.showRaces(current.races);
   editor.showInstall(current.install);
-  editor.showProps(current.props);
+  showDesignPreview(current);
   return current.warning ?? '';
 });

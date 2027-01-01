@@ -1,13 +1,15 @@
 import type { BaseSizeId } from '../core/baseSize';
-import type { NameOnPlate, Placement, Prop } from '../core/design';
+import type { Character, NameOnPlate, Placement, Prop } from '../core/design';
 import type { ExportBuildStage } from '../core/exportPrintFiles';
 import type { RemeshSettings } from '../core/remeshSettings';
-import type { PropSearch } from '../gameData/provider';
+import type { CustomizationOption, PlayableRace, PropSearch } from '../gameData/provider';
 import type { PreviewPieces } from '../core/buildPieces';
 import type { Solid } from '../geometry/solid';
 
-interface Preview {
+export interface Preview {
   pieces: PreviewPieces;
+  character: Character;
+  customizations: CustomizationOption[];
   baseSizeId: BaseSizeId | null;
   nameOnPlate: NameOnPlate;
   props: Prop[];
@@ -15,6 +17,12 @@ interface Preview {
   placement: Placement;
   clearanceMm: number;
   remesh: RemeshSettings;
+}
+
+export interface CharacterPreview {
+  pieces: PreviewPieces;
+  character: Character;
+  customizations: CustomizationOption[];
 }
 
 export type ExportStage = ExportBuildStage | 'saving';
@@ -27,8 +35,9 @@ export interface ExportPaths {
 /** What the preload exposes to the renderer as `window.armory2stl`. */
 export interface Armory2StlApi {
   /** Builds the Base and Figure of the current Design, in millimetres. */
-  buildPieces(): Promise<Preview & { install?: string; warning?: string }>;
-  chooseInstall(): Promise<{ folder: string; base?: Solid } | null>;
+  buildPieces(): Promise<Preview & { races: PlayableRace[]; install?: string; warning?: string }>;
+  chooseInstall(): Promise<(Preview & { folder: string; races: PlayableRace[] }) | null>;
+  setCharacter(character: Character): Promise<CharacterPreview>;
   searchProps(query: string, start: number): Promise<PropSearch>;
   setProps(props: Prop[]): Promise<Solid>;
   /** Sets the Base size override (or null for automatic suggestion) and returns the rebuilt Base. */
@@ -54,6 +63,7 @@ export interface Armory2StlApi {
 export const IPC = {
   buildPieces: 'pieces:build',
   chooseInstall: 'install:choose',
+  setCharacter: 'character:set',
   searchProps: 'props:search',
   setProps: 'props:set',
   setBaseSize: 'base-size:set',

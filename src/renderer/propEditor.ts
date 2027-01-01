@@ -70,16 +70,6 @@ export function propEditor(scene: Scene, orbit: OrbitControls, run: RunAction, s
     apply([...props, { id, xMm, yMm, scale, rotationDeg: 0 }], props.length);
   });
 
-  document.getElementById('choose')!.onclick = () => {
-    void run('Choosing an install…', 'Could not use that folder.', async () => {
-      const chosen = await window.armory2stl.chooseInstall();
-      if (chosen) {
-        showInstall(chosen.folder);
-        if (chosen.base) showBase(chosen.base);
-      }
-      return '';
-    });
-  };
   document.getElementById('remove')!.onclick = () => {
     const index = selected.selectedIndex;
     apply(props.filter((_, i) => i !== index), index);

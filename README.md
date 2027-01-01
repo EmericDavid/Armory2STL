@@ -6,9 +6,15 @@ The app reads game data on your own machine and never hosts or redistributes any
 
 ## Status
 
-The app shows a synthetic **Figure** standing on a round, beveled 32 mm **Base**. The fake game data provider supplies overlapping body parts, open shoulder guards and a zero-thickness cape. A separate process remeshes them into one solid at the default 0.1 mm detail. The grey view shows the geometry that will print.
+When a retail World of Warcraft install is available, the app loads playable races, body types and customization options directly from your local game files, poses the **Character** in the first frame of its standing animation, and shows the grey print preview standing on a beveled **Base**. Without a local install, a synthetic **Figure** stands in so you can still test the editor and exports. A separate process remeshes open and overlapping parts into one watertight solid at the default 0.1 mm detail.
 
 **Export print files** shows progress while it prepares and saves a 3MF with both named pieces and a zip holding `Base.stl` and `Figure.stl`. Both files use millimetres.
+
+## Build a Character
+
+Under **Character**, choose your retail World of Warcraft folder (or `_retail_`) if the app did not find it automatically. Pick any playable race, body type (**Body 1** or **Body 2**), and customization choices (hair, horns, ears, beards and other options offered by the game). Geometry changes update the grey print preview immediately.
+
+Game table definitions are downloaded at runtime from [WoWDBDefs](https://github.com/wowdev/WoWDBDefs) and cached in the app's user data folder, so later launches reuse the cache and patch layout changes need no app update. Design version 8 saves the race, body type and customization choice IDs. Versions 1 through 7 open with default customization choices.
 
 ## Set surface detail
 
@@ -32,11 +38,9 @@ Design versions 5 and later save placement and clearance. Opening a Design resto
 
 ## Place Props
 
-The app looks for a retail install in the Windows Program Files folders. Use **Choose folder** to select your World of Warcraft folder or its `_retail_` subfolder. A plain Base still works without the game.
-
 Search by file name, for example `crate`, `banner` or `skull`. The first search downloads the [community listfile](https://github.com/wowdev/wow-listfile) and caches names and IDs of world M2 files in the app's user data folder. The app checks for a newer list after three days and can reuse the cache offline. Game Models come from the local install. Search includes Props up to six game yards across any axis and skips missing or unreadable files.
 
-Drag a thumbnail to turn it, then click its name to place the Prop. Select a placement under **On the Base**. Use **Move**, **Rotate** or **Scale** to drag a handle, or enter values and click **Apply changes**. Positions are in millimetres from the centre of the Base. Each edit rebuilds the printable Base. A disconnected result leaves the previous placement intact.
+Drag a thumbnail to turn it, then click its name to place the Prop. Select a placement under **Props on the Base**. Use **Move**, **Rotate** or **Scale** to drag a handle, or enter values and click **Apply changes**. Positions are in millimetres from the centre of the Base. Each edit rebuilds the printable Base. A disconnected result leaves the previous placement intact.
 
 Design version 2 saves Prop IDs and transforms only. Version 1 opens with a plain Base. A Design with Props needs a local install containing those IDs.
 
@@ -63,7 +67,7 @@ Electron downloads its binary the first time it runs.
 
 ### Local retail tests
 
-These tests are opt-in and skip in CI or when no retail install is found. They read real Props and check one export in memory. The test cache of names lives under the system temporary directory.
+These tests are opt-in and skip in CI or when no retail install is found. They assemble every playable race and body type, verify customization geometry changes and watertight Character export, read real Props and check Base fusion in memory. Cached file lists and table definitions live under the system temporary directory.
 
 ```powershell
 # Optional for a non-default install
@@ -79,7 +83,7 @@ Run `npm run dist:win` on Windows to build the installer and update metadata in 
 ## Layout
 
 - `src/core`: the pipeline. `buildPieces` and `exportPrintFiles` take a **Design** and a game data provider, and return the printable pieces or the export files. This is the main test seam.
-- `src/gameData`: the local retail provider for Props and the fake provider used by tests and the synthetic Character.
+- `src/gameData`: the local retail provider for Characters and Props, the runtime WoWDBDefs cache, and the fake provider used by tests and when no install is chosen.
 - `src/geometry`, `src/export`: the signed-distance voxel remesh, manifold-3d solids, and the STL and 3MF writers.
 - `src/armoryProxy`: the Cloudflare Worker that proxies Blizzard's Character Appearance API without exposing the client secret.
 - `src/main`, `src/preload`, `src/renderer`: the Electron main process and geometry worker, the bridge and the grey 3D view.

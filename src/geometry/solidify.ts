@@ -2,7 +2,7 @@ import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { Box3, Triangle, Vector3 } from 'three';
 import { COARSER_DETAIL, type RemeshSettings } from '../core/remeshSettings';
 import type { GameModelMesh } from '../gameData/provider';
-import { hasCoincidentVertices, positionsOf } from './manifold';
+import { hasCoincidentVertices, partCount, positionsOf } from './manifold';
 import { marchingCubes, type VoxelGrid } from './marchingCubes';
 import { smoothMesh } from './smoothMesh';
 
@@ -22,11 +22,14 @@ export function solidify(
     const source = smoothing ? meshes.map((mesh) => smoothMesh(mesh, printScale)) : meshes;
     const { positions, indices } = marchingCubes(distanceField(source, printScale, voxelMm));
     const surface = new Manifold(new Mesh({ numProp: 3, vertProperties: positions, triVerts: indices }));
+    let keepSurface = false;
     try {
       if (surface.status() !== 'NoError' || surface.isEmpty()) throw new Error('No printable surface was found.');
-      return simplifySurface(surface, voxelMm);
+      const result = simplifySurface(surface, voxelMm);
+      keepSurface = result === surface;
+      return result;
     } finally {
-      surface.delete();
+      if (!keepSurface) surface.delete();
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -35,12 +38,29 @@ export function solidify(
 }
 
 function simplifySurface(surface: Manifold, voxelMm: number): Manifold {
+  let rawParts: number | undefined;
   // Collapse redundant triangles on flat regions with a sub-voxel tolerance in mm.
-  const simplified = surface.simplify(voxelMm / 5);
-  if (!hasCoincidentVertices(positionsOf(simplified.getMesh()))) return simplified;
-  // Narrow gaps can collapse to touching edges. Preserve finer detail there.
-  simplified.delete();
-  return surface.simplify(voxelMm / 10);
+  for (const tolerance of [voxelMm / 5, voxelMm / 10]) {
+    const simplified = surface.simplify(tolerance);
+    let keep = false;
+    try {
+      if (
+        simplified.status() === 'NoError'
+        && !simplified.isEmpty()
+        && !hasCoincidentVertices(positionsOf(simplified.getMesh()))
+      ) {
+        rawParts ??= partCount(surface);
+        if (partCount(simplified) === rawParts) {
+          keep = true;
+          return simplified;
+        }
+      }
+    } finally {
+      // Narrow creases can collapse to touching edges or split shells. Try finer detail.
+      if (!keep) simplified.delete();
+    }
+  }
+  return surface;
 }
 
 function distanceField(meshes: Array<Pick<GameModelMesh, 'positions' | 'indices'>>, printScale: number, voxelMm: number): VoxelGrid {

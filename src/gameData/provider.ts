@@ -1,17 +1,45 @@
-import type { Character } from '../core/design';
+import type { BodyType, Character } from '../core/design';
 
 /**
  * The one seam to game data. The real provider (wow.export's code reading the
  * local install or Blizzard's CDN) and the fake provider used by tests and by
- * early builds both implement it.
+ * builds without an install both implement it.
  *
- * Later tickets add races, Transmog, Mounts, preview textures and alpha masks.
+ * Later tickets add Transmog, Mounts, preview textures and alpha masks.
  */
 export interface GameDataProvider {
-  /** Assemble a Character at bind pose. Reject unavailable choices with errors naming the missing IDs. */
+  /** List playable races and their body types by English name. */
+  listRaces(): Promise<PlayableRace[]>;
+  /** List every customization option and choice for a playable race and body type. */
+  listCustomizations(raceId: number, bodyType: BodyType): Promise<CustomizationOption[]>;
+  /** Assemble a Character standing in frame 0 of Stand. Reject unavailable choices with errors naming the missing IDs. */
   assembleCharacter(character: Character): Promise<GameModel>;
   searchProps(query: string, start?: number): Promise<PropSearch>;
   loadProp(id: number): Promise<GameModel>;
+}
+
+export interface PlayableRace {
+  id: number;
+  name: string;
+  bodyTypes: RaceBodyType[];
+}
+
+export interface RaceBodyType {
+  id: BodyType;
+  name: string;
+}
+
+export interface CustomizationOption {
+  id: number;
+  name: string;
+  /** Default choice ID when the Character omits this option, or null if unset by default. */
+  defaultChoiceId: number | null;
+  choices: CustomizationChoice[];
+}
+
+export interface CustomizationChoice {
+  id: number;
+  name: string;
 }
 
 export interface PropSearch {
@@ -46,8 +74,8 @@ export interface GameModelMesh {
   positions: Float32Array;
   /** Three vertex indices per triangle, counter-clockwise seen from outside. */
   indices: Uint32Array;
-  /** Four bone indices per vertex, as in M2 vertices. */
-  boneIndices: Uint8Array;
+  /** Four bone indices per vertex (Uint16Array when remapped onto skeletons with > 256 bones). */
+  boneIndices: Uint8Array | Uint16Array;
   /** Four weights per vertex, 0–255, summing to 255. */
   boneWeights: Uint8Array;
 }

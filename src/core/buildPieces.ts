@@ -4,7 +4,7 @@ import { BASE, type Design } from './design';
 import { applyNameOnPlate } from './nameOnPlate';
 import { attachPlug, contactProfile, cutSocket, PLUG_PROFILE, socketProfile } from './plug';
 import { COARSER_DETAIL } from './remeshSettings';
-import { exteriorOf, hasCoincidentVertices, loadManifold } from '../geometry/manifold';
+import { exteriorOf, hasCoincidentVertices, loadManifold, partCount } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify } from '../geometry/solidify';
 import type { GameDataProvider } from '../gameData/provider';
@@ -190,9 +190,7 @@ function createBaseSolid(wasm: ManifoldToplevel, size: BaseSize, socket: SimpleP
 /** Copies a manifold into a Solid and frees it. */
 function toSolid(manifold: Manifold, name: 'Base' | 'Figure' | 'Plug' | 'Socket'): Solid {
   try {
-    const parts = manifold.decompose();
-    for (const part of parts) part.delete();
-    if (parts.length !== 1 || manifold.volume() <= 0) {
+    if (partCount(manifold) !== 1 || manifold.volume() <= 0) {
       const guidance = name === 'Figure' ? ` ${COARSER_DETAIL}` : '';
       throw new Error(`The ${name} is empty or has disconnected parts. Check that the parts touch.${guidance}`);
     }

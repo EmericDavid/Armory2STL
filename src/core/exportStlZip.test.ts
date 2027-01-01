@@ -11,7 +11,7 @@ import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
 const humanMale: Design = {
-  character: { raceId: 1, bodyType: 0 },
+  character: { raceId: 1, bodyType: 0, choices: [] },
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
@@ -168,6 +168,18 @@ describe('exporting a Design as a zip of STLs', () => {
     expect(max[0]).toBeGreaterThan(12.5);
     expect(max[1]).toBeGreaterThan(9);
     expect(shellCount(figure)).toBe(1);
+  });
+
+  it('changes the exported Figure geometry when customization choices add hair and horns', { timeout: 15_000 }, async () => {
+    const plain = readBinaryStl(entries.get('Figure.stl')!);
+    const customized = readBinaryStl(readZip(await exportStlZip({
+      ...humanMale,
+      character: { raceId: 1, bodyType: 0, choices: [1002, 1012] },
+    }, createFakeGameDataProvider())).get('Figure.stl')!);
+
+    expectSingleSolid(customized);
+    expect(bounds(customized).max[2]).toBeGreaterThan(bounds(plain).max[2] + 2);
+    expect(volume(customized)).toBeGreaterThan(volume(plain) + 10);
   });
 
   it.each([

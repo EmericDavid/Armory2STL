@@ -1,13 +1,16 @@
 import { buildBase, buildPieces } from '../core/buildPieces';
+import type { BodyType, Design } from '../core/design';
 import { loadDesign } from '../core/designFile';
 import { exportFitTest, exportPrintFiles, type ExportBuildStage } from '../core/exportPrintFiles';
 import { createLocalGameDataProvider } from '../gameData/localProvider';
 import type { GameDataProvider } from '../gameData/provider';
-import type { Design } from '../core/design';
 
 const operations = {
   buildPieces: (design: Design, data: GameDataProvider) => buildPieces(design, data),
   buildBase, loadDesign, exportPrintFiles, exportFitTest,
+  listRaces: (_input: null, data: GameDataProvider) => data.listRaces(),
+  listCustomizations: ({ raceId, bodyType }: { raceId: number; bodyType: BodyType }, data: GameDataProvider) =>
+    data.listCustomizations(raceId, bodyType),
   searchProps: ({ query, start }: { query: string; start: number }, data: GameDataProvider) =>
     data.searchProps(query, start),
 };

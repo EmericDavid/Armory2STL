@@ -1,20 +1,82 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { HUMAN_MALE_HEIGHT_YARDS } from '../core/printScale';
 import { loadManifold, positionsOf } from '../geometry/manifold';
-import type { Attachment, Bone, GameDataProvider, GameModel, GameModelMesh, Vec3 } from './provider';
+import type {
+  Attachment, Bone, CustomizationOption, GameDataProvider, GameModel, GameModelMesh, PlayableRace, Vec3,
+} from './provider';
+
+const SYNTHETIC_RACES: PlayableRace[] = [
+  {
+    id: 1,
+    name: 'Human',
+    bodyTypes: [
+      { id: 0, name: 'Body 1' },
+      { id: 1, name: 'Body 2' },
+    ],
+  },
+];
+
+const SYNTHETIC_CUSTOMIZATIONS: CustomizationOption[] = [
+  {
+    id: 100,
+    name: 'Hair Style',
+    defaultChoiceId: 1001,
+    choices: [
+      { id: 1001, name: 'Short' },
+      { id: 1002, name: 'Crest' },
+    ],
+  },
+  {
+    id: 101,
+    name: 'Horns',
+    defaultChoiceId: 1011,
+    choices: [
+      { id: 1011, name: 'None' },
+      { id: 1012, name: 'Curved' },
+    ],
+  },
+];
+
+const OPTION_BY_CHOICE = new Map<number, number>(
+  SYNTHETIC_CUSTOMIZATIONS.flatMap((option) => option.choices.map((choice) => [choice.id, option.id] as const)),
+);
 
 /**
  * A game data provider that returns synthetic shapes instead of game files.
  *
  * Both body types of race 1 use the same capsule-and-box humanoid, as tall as a
- * human male, feet on z = 0, facing -Y. The body parts overlap, the shoulder
- * guards are open shells and the cape is a single card. No Blizzard file is involved.
+ * human male, feet on z = 0, facing -Y. Optional Hair Style and Horns choices
+ * add synthetic head geometry. The body parts overlap, the shoulder guards are
+ * open shells and the cape is a single card. No Blizzard file is involved.
  */
 export function createFakeGameDataProvider(): GameDataProvider {
   return {
-    async assembleCharacter({ raceId }) {
+    async listRaces() {
+      return SYNTHETIC_RACES;
+    },
+    async listCustomizations(raceId, bodyType) {
       if (raceId !== 1) throw new Error(`Character race ID ${raceId} is missing from the game data.`);
-      return buildHumanoid(await loadManifold());
+      if (bodyType !== 0 && bodyType !== 1) {
+        throw new Error(`Character body type ${bodyType} for race ID ${raceId} is missing from the game data.`);
+      }
+      return SYNTHETIC_CUSTOMIZATIONS;
+    },
+    async assembleCharacter({ raceId, bodyType, choices }) {
+      if (raceId !== 1) throw new Error(`Character race ID ${raceId} is missing from the game data.`);
+      const selected = new Map<number, number>();
+      for (const choiceId of choices) {
+        const optionId = OPTION_BY_CHOICE.get(choiceId);
+        if (optionId === undefined) {
+          throw new Error(`Character customization choice ID ${choiceId} is missing for race ID ${raceId} body type ${bodyType}.`);
+        }
+        const previous = selected.get(optionId);
+        if (previous !== undefined && previous !== choiceId) {
+          throw new Error(`Character customization choice IDs ${previous} and ${choiceId} apply to the same option.`);
+        }
+        selected.set(optionId, choiceId);
+      }
+      const activeChoices = new Set(selected.values());
+      return buildHumanoid(await loadManifold(), activeChoices);
     },
     async searchProps(query) {
       if (!'crate.m2'.includes(query.toLowerCase())) return { results: [], next: null };
@@ -59,7 +121,7 @@ const ATTACHMENTS: Attachment[] = [
   { id: 11, bone: bone('Head'), position: [0, 0, 0.3] }, // Head (helm)
 ];
 
-function buildHumanoid(wasm: ManifoldToplevel): GameModel {
+function buildHumanoid(wasm: ManifoldToplevel, activeChoices: Set<number>): GameModel {
   const { Manifold } = wasm;
 
   /** Moves a fresh shape into place and frees the original. */
@@ -92,6 +154,16 @@ function buildHumanoid(wasm: ManifoldToplevel): GameModel {
     [capsule([0.3, 0, 1.55], [0.36, 0, 0.98], 0.07), 'ArmL'],
     [capsule([-0.3, 0, 1.55], [-0.36, 0, 0.98], 0.07), 'ArmR'],
   ];
+
+  if (activeChoices.has(1002)) {
+    // Hair crest rising cleanly out of the top of the head.
+    parts.push([capsule([0, -0.02, headTop - 0.08], [0, 0.08, headTop + 0.14], 0.06), 'Head']);
+  }
+  if (activeChoices.has(1012)) {
+    // Curved horns emerging from both temples.
+    parts.push([capsule([0.1, -0.02, headTop - 0.12], [0.3, -0.08, headTop + 0.04], 0.04), 'Head']);
+    parts.push([capsule([-0.1, -0.02, headTop - 0.12], [-0.3, -0.08, headTop + 0.04], 0.04), 'Head']);
+  }
 
   const meshes = parts.map(([part, boneName]) => {
     try {

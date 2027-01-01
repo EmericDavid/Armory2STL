@@ -69,6 +69,13 @@ export function exteriorOf(manifold: Manifold): Solid {
   };
 }
 
+/** Count connected solid components and free the decomposed handles. */
+export function partCount(manifold: Manifold): number {
+  const parts = manifold.decompose();
+  for (const part of parts) part.delete();
+  return parts.length;
+}
+
 /** STL identifies vertices by Float32 position. Coincident mesh vertices
  * can therefore weld two separate edges together when a slicer reads them. */
 export function hasCoincidentVertices(positions: Float32Array): boolean {
