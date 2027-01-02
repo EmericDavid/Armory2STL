@@ -21,7 +21,8 @@ const humanMale: Design = {
 };
 
 describe('exporting a Design as a zip of STLs', () => {
-  it('solidifies two open crates and fuses both transformed Props into one watertight Base', async () => {
+  // Remeshing the Figure and both Props took 5.9–6.6 s on Windows CI.
+  it('solidifies two open crates and fuses both transformed Props into one watertight Base', { timeout: 15_000 }, async () => {
     const design: Design = {
       ...humanMale,
       base: {

@@ -18,7 +18,8 @@ const design: Design = {
   printScale: printScaleForHumanMaleHeight(32),
 };
 
-describe('saving, loading and exporting a Design', () => {
+// Loading builds the full preview. Different cases took 5.1–5.8 s on Windows CI.
+describe('saving, loading and exporting a Design', { timeout: 15_000 }, () => {
   // Both exports and the loaded preview each remesh the full Figure.
   it('preserves the choices and both exported pieces after reloading', { timeout: 30_000 }, async () => {
     const gameData = createFakeGameDataProvider();
