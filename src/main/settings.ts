@@ -2,7 +2,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app } from 'electron';
 import { DEFAULT_CLEARANCE_MM } from '../core/design';
-import { readClearance } from '../core/designFile';
+import { readClearance, readPrintScale } from '../core/designFile';
+import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { DEFAULT_REMESH, readDetailMm, type DetailMm } from '../core/remeshSettings';
 
 /** A missing or damaged preference should never prevent the editor from opening. */
@@ -24,3 +25,5 @@ export const loadClearance = () => loadPreference('clearance', readClearance, DE
 export const saveClearance = (value: number) => savePreference('clearance', value);
 export const loadDetail = () => loadPreference('detail', readDetailMm, DEFAULT_REMESH.voxelMm);
 export const saveDetail = (value: DetailMm) => savePreference('detail', value);
+export const loadPrintScale = () => loadPreference('print-scale', readPrintScale, DEFAULT_PRINT_SCALE);
+export const savePrintScale = (value: number) => savePreference('print-scale', value);

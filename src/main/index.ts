@@ -16,7 +16,7 @@ import { IPC, type Armory2StlApi, type ExportStage } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
 import { runGeometry, useInstall } from './runGeometry';
 import { savePrintFiles } from './savePrintFiles';
-import { loadClearance, loadDetail, saveClearance, saveDetail } from './settings';
+import { loadClearance, loadDetail, loadPrintScale, saveClearance, saveDetail, savePrintScale } from './settings';
 
 let design: Design = {
   character: { raceId: 1, bodyType: 0, choices: [] },
@@ -170,10 +170,18 @@ ipcMain.handle(IPC.setNameOnPlate, (_event, value: unknown): ReturnType<Armory2S
   updateBase({ ...design.base, nameOnPlate: readNameOnPlate(value) }),
 );
 
+let pendingPrintScale: Promise<unknown> = Promise.resolve();
+
 ipcMain.handle(IPC.setPrintScale, async (_event, value: unknown): ReturnType<Armory2StlApi['setPrintScale']> => {
   const printScale = readPrintScale(value);
-  const next = { ...design, printScale };
-  return acceptPieces(next, await runGeometry('buildPieces', next));
+  const update = pendingPrintScale.then(async () => {
+    const next = { ...design, printScale };
+    const built = await runGeometry('buildPieces', next);
+    await savePrintScale(printScale);
+    return acceptPieces(next, built);
+  });
+  pendingPrintScale = update.catch(() => undefined);
+  return update;
 });
 
 ipcMain.handle(IPC.setFigure, async (_event, position: unknown, clearance: unknown): ReturnType<Armory2StlApi['setFigure']> => {
@@ -267,8 +275,8 @@ ipcMain.handle(IPC.exportPrintFiles, async (event): ReturnType<Armory2StlApi['ex
 });
 
 void app.whenReady().then(async () => {
-  const [clearanceMm, voxelMm] = await Promise.all([loadClearance(), loadDetail()]);
-  design = { ...design, clearanceMm, remesh: { ...DEFAULT_REMESH, voxelMm } };
+  const [clearanceMm, voxelMm, printScale] = await Promise.all([loadClearance(), loadDetail(), loadPrintScale()]);
+  design = { ...design, clearanceMm, printScale, remesh: { ...DEFAULT_REMESH, voxelMm } };
   install = await findRetailInstall();
   useInstall(install);
   const window = createWindow();
