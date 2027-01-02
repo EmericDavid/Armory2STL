@@ -215,7 +215,7 @@ describe.skipIf(!install)('local retail game data', () => {
       character: { raceId: 1, bodyType: 0, choices: [hair.choices[2]!.id, beard.choices[2]!.id] },
       base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
       printScale: DEFAULT_PRINT_SCALE,
-      placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+      placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
       clearanceMm: 0.15,
       remesh: DEFAULT_REMESH,
     }, gameData);
@@ -245,7 +245,7 @@ describe.skipIf(!install)('local retail game data', () => {
         character: { raceId: 1, bodyType: 0, choices: [] },
         base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
         printScale: DEFAULT_PRINT_SCALE,
-        placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+        placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
         clearanceMm: 0.15,
         remesh: DEFAULT_REMESH,
       }, { ...gameData, assembleCharacter: async () => gameModel });
@@ -370,7 +370,7 @@ describe.skipIf(!install)('local retail game data', () => {
       character: { raceId: 1, bodyType: 0 as const, choices: [] },
       base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32' as const, props: [prop] },
       printScale: DEFAULT_PRINT_SCALE,
-      placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+      placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
       clearanceMm: 0.15,
       remesh: DEFAULT_REMESH,
     };

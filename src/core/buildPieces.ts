@@ -1,13 +1,15 @@
 import type { Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
-import { BASE_SEGMENTS, baseRim, findBaseSize, fitsSocket, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
-import { BASE, type Design } from './design';
+import { BASE_SEGMENTS, baseRim, findBaseSize, fitsBaseTop, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
+import { BASE, figureSeatHeight, type Design } from './design';
 import { applyNameOnPlate } from './nameOnPlate';
-import { attachPlug, contactProfile, cutSocket, PLUG_PROFILE, socketProfile } from './plug';
+import { attachPlug, contactProfile, cutSocket, offsetPlugProfile, PLUG_PROFILE } from './plug';
 import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold, partCount } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify } from '../geometry/solidify';
 import type { GameDataProvider, GameModel, GameModelTexture, SurfaceMesh } from '../gameData/provider';
+
+const PILLAR_WALL_MM = 1.5;
 
 /** Preview-only geometry and RGBA textures for the textured view. Never exported. */
 export interface TexturedCharacter {
@@ -17,11 +19,12 @@ export interface TexturedCharacter {
 
 export interface PreviewPieces extends PrintPieces {
   suggested: BaseSize;
+  figureSeatMm: number;
 }
 
 export interface BuiltPieces extends PreviewPieces {
-  /** Reuse the opening when only the Base changes, without remeshing the Figure. */
-  socket: SimplePolygon;
+  /** Reuse the Socket and any Pillar when only the Base changes. */
+  socket: SocketSeat;
   /** Preview-only Character meshes and composited textures for the textured view. */
   texturedCharacter: TexturedCharacter;
 }
@@ -40,15 +43,25 @@ function toTexturedCharacter(gameModel: GameModel): TexturedCharacter {
 
 export interface BaseBuild extends Pick<Design, 'printScale' | 'remesh'>, Pick<Design['base'], 'props' | 'nameOnPlate'> {
   sizeId: BaseSizeId;
-  socket: SimplePolygon;
+  socket: SocketSeat;
+}
+
+interface SocketSeat {
+  profile: SimplePolygon;
+  topMm: number;
+  pillarOutline?: SimplePolygon;
+}
+
+function seatFootprint(socket: SocketSeat): SimplePolygon {
+  return socket.pillarOutline ?? socket.profile;
 }
 
 export type PieceStage = 'figure' | 'base';
 
 /**
  * Turns a Design into its two printable pieces, in millimetres, Z up: the
- * Base resting on z = 0, centred on the origin, and the Figure standing on
- * its top.
+ * Base resting on z = 0, centred on the origin, and the Figure seated on
+ * the Base or its Pillar.
  */
 export async function buildPieces(
   design: Design, gameData: GameDataProvider, onStage?: (stage: PieceStage) => void,
@@ -59,26 +72,32 @@ export async function buildPieces(
   const { placement, clearanceMm, printScale, remesh } = design;
   const figure = solidify(wasm, gameModel, printScale, remesh);
   let figureSolid: Solid;
-  let socket: SimplePolygon;
+  let socket: SocketSeat;
+  const topMm = figureSeatHeight(placement);
   try {
     const plug = contactProfile(wasm, figure, placement, remesh.voxelMm);
-    socket = socketProfile(wasm, plug, clearanceMm);
+    socket = { profile: offsetPlugProfile(wasm, plug, clearanceMm), topMm };
+    if (topMm > BASE.height) {
+      socket.pillarOutline = offsetPlugProfile(wasm, plug, clearanceMm + PILLAR_WALL_MM);
+    }
     const rotated = figure.rotate(0, 0, placement.rotationDeg);
-    const standing = rotated.translate(placement.xMm, placement.yMm, BASE.height - figure.boundingBox().min[2]);
+    const standing = rotated.translate(placement.xMm, placement.yMm, topMm - figure.boundingBox().min[2]);
     rotated.delete();
     try {
-      figureSolid = toSolid(attachPlug(wasm, standing, plug), 'Figure');
+      figureSolid = toSolid(attachPlug(wasm, standing, plug, topMm), 'Figure');
     } finally {
       standing.delete();
     }
   } finally {
     figure.delete();
   }
-  const suggested = suggestBaseSize(figureSolid, socket);
+  const suggested = suggestBaseSize(figureSolid, seatFootprint(socket));
   const sizeId = design.base.sizeId ?? suggested.id;
   onStage?.('base');
   const base = await buildBase({ ...design.base, sizeId, printScale, remesh, socket }, gameData);
-  return { base, figure: figureSolid, socket, suggested, texturedCharacter: toTexturedCharacter(gameModel) };
+  return {
+    base, figure: figureSolid, socket, suggested, figureSeatMm: topMm, texturedCharacter: toTexturedCharacter(gameModel),
+  };
 }
 
 export async function buildBase(
@@ -90,12 +109,24 @@ export async function buildBase(
   const wasm = await loadManifold();
   const { Manifold } = wasm;
   const { height } = BASE;
-  const baseSolid = createBaseSolid(wasm, size, socket);
+  const rim = baseRim(size);
+  if (!fitsBaseTop(rim, seatFootprint(socket))) {
+    const feature = socket.pillarOutline ? 'Pillar' : 'Socket';
+    throw new Error(`The ${feature} crosses the rim. Move the Figure inward or choose a larger Base.`);
+  }
+  const baseSolid = createBaseSolid(wasm, rim);
   const parts = [baseSolid];
   try {
     if (nameOnPlate.text.trim()) {
       parts[0] = applyNameOnPlate(wasm, baseSolid, size, nameOnPlate);
       baseSolid.delete();
+    }
+    if (socket.pillarOutline) {
+      // Start inside the Base so the union joins the Pillar with positive volume.
+      const bottom = height - BASE.bevel;
+      const pillar = Manifold.extrude(socket.pillarOutline, socket.topMm - bottom);
+      parts.push(pillar.translate(0, 0, bottom));
+      pillar.delete();
     }
     for (const prop of props) {
       const gameModel = await gameData.loadProp(prop.id);
@@ -112,7 +143,7 @@ export async function buildBase(
     }
     const fused = Manifold.union(parts);
     try {
-      return toSolid(cutSocket(wasm, fused, socket), 'Base');
+      return toSolid(cutSocket(wasm, fused, socket.profile, socket.topMm), 'Base');
     } finally {
       fused.delete();
     }
@@ -139,7 +170,7 @@ export async function buildFitTest(clearanceMm: number): Promise<FitTestPieces> 
     flipped.delete();
     return {
       plug: toSolid(printable, 'Plug'),
-      socket: toSolid(cutSocket(wasm, base, socketProfile(wasm, PLUG_PROFILE, clearanceMm)), 'Socket'),
+      socket: toSolid(cutSocket(wasm, base, offsetPlugProfile(wasm, PLUG_PROFILE, clearanceMm)), 'Socket'),
     };
   } finally {
     grip.delete();
@@ -148,12 +179,8 @@ export async function buildFitTest(clearanceMm: number): Promise<FitTestPieces> 
 }
 
 /** Builds a beveled round or oval Base resting on z = 0, centred on the origin. */
-function createBaseSolid(wasm: ManifoldToplevel, size: BaseSize, socket: SimplePolygon): Manifold {
+function createBaseSolid(wasm: ManifoldToplevel, rim: ReturnType<typeof baseRim>): Manifold {
   const { height, bevel } = BASE;
-  const rim = baseRim(size);
-  if (!fitsSocket(rim, socket)) {
-    throw new Error('The Socket crosses the rim. Move the Figure inward or choose a larger Base.');
-  }
   const bottomStart = 2;
   const shoulderStart = bottomStart + BASE_SEGMENTS;
   const topStart = shoulderStart + BASE_SEGMENTS;

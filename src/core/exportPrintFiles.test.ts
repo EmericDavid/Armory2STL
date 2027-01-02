@@ -11,7 +11,7 @@ const design: Design = {
   character: { raceId: 1, bodyType: 0, choices: [] },
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
-  placement: { xMm: 0, yMm: 0, rotationDeg: 0 },
+  placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
   clearanceMm: 0.15,
   remesh: DEFAULT_REMESH,
 };

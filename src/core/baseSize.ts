@@ -28,7 +28,7 @@ export interface BaseSize {
 export const BASE_PROFILE = { height: 4, bevel: 1 } as const;
 export const BASE_SEGMENTS = 96;
 
-/** Sample the rim once per vertex for the mesh and the Socket containment check. */
+/** Sample the rim once per vertex for the mesh and footprint containment checks. */
 export function baseRim(size: BaseSize) {
   const rx = size.widthMm / 2;
   const ry = size.depthMm / 2;
@@ -48,11 +48,11 @@ export function baseRim(size: BaseSize) {
   });
 }
 
-/** The top is convex. Every Socket corner must be strictly inside every rim edge. */
-export function fitsSocket(rim: ReturnType<typeof baseRim>, socket: [number, number][]): boolean {
+/** The top is convex. Every corner of the outline must be strictly inside every rim edge. */
+export function fitsBaseTop(rim: ReturnType<typeof baseRim>, outline: [number, number][]): boolean {
   return rim.every(({ tx, ty }, i) => {
     const next = rim[(i + 1) % rim.length]!;
-    return socket.every(([x, y]) => (next.tx - tx) * (y - ty) > (next.ty - ty) * (x - tx));
+    return outline.every(([x, y]) => (next.tx - tx) * (y - ty) > (next.ty - ty) * (x - tx));
   });
 }
 
@@ -139,9 +139,9 @@ export function fitsBaseSize(figure: Pick<Solid, 'positions'>, size: BaseSize): 
  * Suggests the smallest standard Base (by area) whose flat top fits the
  * Figure's XY footprint. Falls back to the largest standard Base when none fits.
  */
-export function suggestBaseSize(figure: Pick<Solid, 'positions'>, socket: [number, number][] = []): BaseSize {
+export function suggestBaseSize(figure: Pick<Solid, 'positions'>, footprint: [number, number][] = []): BaseSize {
   for (const size of BASE_SIZES_BY_AREA) {
-    if (fitsBaseSize(figure, size) && fitsSocket(baseRim(size), socket)) return size;
+    if (fitsBaseSize(figure, size) && fitsBaseTop(baseRim(size), footprint)) return size;
   }
   return BASE_SIZES_BY_AREA[BASE_SIZES_BY_AREA.length - 1]!;
 }

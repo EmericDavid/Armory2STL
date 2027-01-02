@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { TexturedCharacter } from '../core/buildPieces';
-import { BASE, type Placement } from '../core/design';
+import { CENTRED, figureSeatHeight, type FigurePlacement } from '../core/design';
 import type { GameModelTexture } from '../gameData/provider';
 import type { Solid } from '../geometry/solid';
 
@@ -98,12 +98,14 @@ export function createTexturedPreview(
   let activeGeometries: THREE.BufferGeometry[] = [];
   let minZ = 0;
   let currentScale = 1;
-  let currentPlacement: Placement = { xMm: 0, yMm: 0, rotationDeg: 0 };
+  let currentPlacement = CENTRED;
 
   function applyTransform(): void {
     characterRoot.scale.setScalar(currentScale);
     characterRoot.rotation.set(0, 0, THREE.MathUtils.degToRad(currentPlacement.rotationDeg));
-    characterRoot.position.set(currentPlacement.xMm, currentPlacement.yMm, BASE.height - minZ * currentScale);
+    characterRoot.position.set(
+      currentPlacement.xMm, currentPlacement.yMm, figureSeatHeight(currentPlacement) - minZ * currentScale,
+    );
   }
 
   function clearCharacter(): void {
@@ -210,7 +212,7 @@ export function createTexturedPreview(
     applyTransform();
   }
 
-  function setPlacement(placement: Placement): void {
+  function setPlacement(placement: FigurePlacement): void {
     currentPlacement = placement;
     applyTransform();
   }

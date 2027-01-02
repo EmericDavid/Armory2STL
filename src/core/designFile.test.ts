@@ -12,7 +12,7 @@ const legacyCharacter = { raceId: 1, bodyType: 1 } as const;
 const design: Design = {
   character: { raceId: 1, bodyType: 1, choices: [1002, 1012] },
   base: { sizeId: 'oval-60x35', props: [prop], nameOnPlate: { text: 'Brígida', style: 'raised' } },
-  placement: { xMm: -3, yMm: 1.25, rotationDeg: 37 },
+  placement: { xMm: -3, yMm: 1.25, rotationDeg: 37, liftMm: 8 },
   clearanceMm: 0.23,
   remesh: { voxelMm: 0.075, smoothing: true },
   printScale: printScaleForHumanMaleHeight(32),
@@ -27,6 +27,7 @@ describe('saving, loading and exporting a Design', () => {
     const after = readZip(await exportStlZip(loaded.design, gameData));
 
     expect(loaded.design).toEqual(design);
+    expect(loaded.pieces.figureSeatMm).toBe(12);
     expect(after).toEqual(before);
   });
 
@@ -64,7 +65,7 @@ describe('saving, loading and exporting a Design', () => {
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 8,
+      version: 9,
       placement: design.placement,
       clearanceMm: 0.23,
       remesh: { voxelMm: 0.075, smoothing: true },
@@ -136,7 +137,7 @@ describe('saving, loading and exporting a Design', () => {
     });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
     expect(loaded.design.character.choices).toEqual([]);
-    expect(loaded.design.placement).toEqual({ xMm: 0, yMm: 0, rotationDeg: 0 });
+    expect(loaded.design.placement).toEqual({ xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 });
     expect(loaded.design.clearanceMm).toBe(0.15);
     expect(loaded.design.base.nameOnPlate).toEqual(PLAIN_RIM);
   });
@@ -151,6 +152,7 @@ describe('saving, loading and exporting a Design', () => {
       ...design,
       character: { ...legacyCharacter, choices: [] },
       base: { ...design.base, nameOnPlate: PLAIN_RIM },
+      placement: { ...design.placement, liftMm: 0 },
       remesh: { voxelMm: 0.1, smoothing: false },
     });
   });
@@ -170,6 +172,18 @@ describe('saving, loading and exporting a Design', () => {
     expect(loaded.design.base.nameOnPlate).toEqual(design.base.nameOnPlate);
   });
 
+  it('opens version 8 with the Figure touching the Base', async () => {
+    const { xMm, yMm, rotationDeg } = design.placement;
+    const file = JSON.stringify({ ...design, version: 8, placement: { xMm, yMm, rotationDeg } });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.placement).toEqual({ xMm, yMm, rotationDeg, liftMm: 0 });
+  });
+
+  it.each([undefined, -1, null, '8'])('rejects invalid Figure lift %o', async (liftMm) => {
+    const file = JSON.stringify({ ...design, version: 9, placement: { ...design.placement, liftMm } });
+    await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Figure lift/);
+  });
+
   it.each([undefined, '1002', [-1], [1.5], [1002, 1002]])(
     'rejects invalid Character customization choices %o before building the preview', async (choices) => {
       const file = JSON.stringify({ version: 8, ...design, character: { raceId: 1, bodyType: 0, choices } });
@@ -184,11 +198,11 @@ describe('saving, loading and exporting a Design', () => {
     },
   );
 
-  it.each([0, 9])('explains why format version %i cannot be opened', async (version) => {
+  it.each([0, 10])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 8.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 9.`);
   });
 
   it.each([undefined, { voxelMm: 0.01, smoothing: false }, { voxelMm: 0.1, smoothing: 'false' }])(

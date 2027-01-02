@@ -17,7 +17,7 @@ export interface Design {
   };
   /** Print Scale in millimetres per game yard; one ratio applies to every Figure. */
   printScale: number;
-  placement: Placement;
+  placement: FigurePlacement;
   /** Space between the Plug and each Socket wall in millimetres. */
   clearanceMm: number;
   remesh: RemeshSettings;
@@ -40,7 +40,17 @@ export interface Placement {
   rotationDeg: number;
 }
 
-export const CENTRED: Placement = { xMm: 0, yMm: 0, rotationDeg: 0 };
+export interface FigurePlacement extends Placement {
+  /** Distance from the Base top to the Figure's lowest point, before adding the Plug. */
+  liftMm: number;
+}
+
+export const CENTRED: FigurePlacement = { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 };
+
+export function figureSeatHeight({ liftMm }: FigurePlacement): number {
+  return BASE.height + liftMm;
+}
+
 export const DEFAULT_CLEARANCE_MM = 0.15;
 export const MAX_CLEARANCE_MM = 0.5;
 

@@ -1,5 +1,5 @@
 import type { BaseSizeId } from '../core/baseSize';
-import type { Character, NameOnPlate, Placement, Prop } from '../core/design';
+import type { Character, FigurePlacement, NameOnPlate, Prop } from '../core/design';
 import type { ExportBuildStage } from '../core/exportPrintFiles';
 import type { RemeshSettings } from '../core/remeshSettings';
 import type { CustomizationOption, PlayableRace, PropSearch } from '../gameData/provider';
@@ -15,7 +15,7 @@ export interface Preview {
   nameOnPlate: NameOnPlate;
   props: Prop[];
   printScale: number;
-  placement: Placement;
+  placement: FigurePlacement;
   clearanceMm: number;
   remesh: RemeshSettings;
 }
@@ -47,7 +47,7 @@ export interface Armory2StlApi {
   setNameOnPlate(name: NameOnPlate): Promise<Solid>;
   /** Updates the Design's Print Scale and returns rebuilt pieces. */
   setPrintScale(printScale: number): Promise<PreviewPieces>;
-  setFigure(placement: Placement, clearanceMm: number): Promise<PreviewPieces>;
+  setFigure(placement: FigurePlacement, clearanceMm: number): Promise<PreviewPieces>;
   setRemeshSettings(settings: RemeshSettings): Promise<PreviewPieces>;
   exportFitTest(): Promise<string | null>;
   /** Saves the current Design to a JSON file, or returns null on cancel. */

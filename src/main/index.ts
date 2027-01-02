@@ -49,7 +49,8 @@ function acceptPieces(next: Design, pieces: BuiltPieces) {
   suggestedBaseSizeId = pieces.suggested.id;
   socket = pieces.socket;
   design = next;
-  return { base: pieces.base, figure: pieces.figure, suggested: pieces.suggested };
+  const { base, figure, suggested, figureSeatMm } = pieces;
+  return { base, figure, suggested, figureSeatMm };
 }
 
 async function updateBase(base: Design['base']) {

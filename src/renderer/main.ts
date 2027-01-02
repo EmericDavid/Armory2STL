@@ -66,13 +66,13 @@ function showPiece(name: keyof PrintPieces, solid: Solid): void {
   scene.add(mesh);
 }
 
-let lastPieces: PrintPieces | undefined;
+let lastPieces: PreviewPieces | undefined;
 
 function updateBase(base: Solid): void {
   showPiece('base', base);
   textured.showBase(base);
   if (lastPieces) {
-    lastPieces = { base, figure: lastPieces.figure };
+    lastPieces = { ...lastPieces, base };
     scaleEditor.showReadouts(lastPieces);
   }
 }

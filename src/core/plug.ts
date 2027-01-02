@@ -53,37 +53,41 @@ export function contactProfile(wasm: ManifoldToplevel, figure: Manifold, placeme
   return profile;
 }
 
-export function socketProfile(wasm: ManifoldToplevel, plug: SimplePolygon, clearanceMm: number): SimplePolygon {
+export function offsetPlugProfile(wasm: ManifoldToplevel, plug: SimplePolygon, offsetMm: number): SimplePolygon {
   const section = new wasm.CrossSection(plug);
-  const offset = section.offset(clearanceMm, 'Miter');
+  const offset = section.offset(offsetMm, 'Miter');
   section.delete();
-  const [socket] = offset.toPolygons();
+  const [outline] = offset.toPolygons();
   offset.delete();
-  if (!socket) throw new Error('Could not form the Socket. Check the Figure placement and clearance.');
-  return socket;
+  if (!outline) throw new Error('Could not offset the Plug outline. Check the Figure placement and clearance.');
+  return outline;
 }
 
-function prism(wasm: ManifoldToplevel, outline: SimplePolygon, depth: number): Manifold {
+function prism(wasm: ManifoldToplevel, outline: SimplePolygon, depth: number, topMm: number): Manifold {
   // Extend into the soles for a solid union, or through the Base top for a clean opening.
   const shape = wasm.Manifold.extrude(outline, depth + OVERLAP_MM);
-  const placed = shape.translate(0, 0, BASE.height - depth);
+  const placed = shape.translate(0, 0, topMm - depth);
   shape.delete();
   return placed;
 }
 
-export function attachPlug(wasm: ManifoldToplevel, figure: Manifold, profile: SimplePolygon): Manifold {
-  const plug = prism(wasm, profile, DEPTH_MM);
+export function attachPlug(
+  wasm: ManifoldToplevel, figure: Manifold, profile: SimplePolygon, topMm: number = BASE.height,
+): Manifold {
+  const plug = prism(wasm, profile, DEPTH_MM, topMm);
   const joined = figure.add(plug);
   plug.delete();
   return joined;
 }
 
-export function cutSocket(wasm: ManifoldToplevel, base: Manifold, profile: SimplePolygon): Manifold {
+export function cutSocket(
+  wasm: ManifoldToplevel, base: Manifold, profile: SimplePolygon, topMm: number = BASE.height,
+): Manifold {
   // A Prop above the opening can seal the recess or obstruct insertion.
-  const above = base.boundingBox().max[2] - BASE.height;
+  const above = base.boundingBox().max[2] - topMm;
   if (above > 0) {
     const column = wasm.Manifold.extrude(profile, above);
-    const path = column.translate(0, 0, BASE.height);
+    const path = column.translate(0, 0, topMm);
     column.delete();
     const obstruction = base.intersect(path);
     path.delete();
@@ -91,7 +95,7 @@ export function cutSocket(wasm: ManifoldToplevel, base: Manifold, profile: Simpl
     obstruction.delete();
     if (blocked) throw new Error('A Prop blocks the Socket. Move the Prop or the Figure.');
   }
-  const cutter = prism(wasm, profile, DEPTH_MM + FLOOR_GAP_MM);
+  const cutter = prism(wasm, profile, DEPTH_MM + FLOOR_GAP_MM, topMm);
   const cut = base.subtract(cutter);
   cutter.delete();
   return cut;

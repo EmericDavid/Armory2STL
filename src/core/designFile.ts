@@ -3,12 +3,13 @@ import type { GameDataProvider } from '../gameData/provider';
 import { buildPieces, type BuiltPieces } from './buildPieces';
 import {
   CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, PLAIN_RIM,
-  type Character, type Design, type NameOnPlate, type Placement, type Prop,
+  type Character, type Design, type FigurePlacement, type NameOnPlate, type Placement, type Prop,
 } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSettings';
 
 /**
+ * Version 9 adds Figure lift. Older files open with the Figure touching the Base.
  * Version 8 adds Character customization choice IDs. Older files open with default choices.
  * Version 7 adds the Name on the plate. Older files open with a plain rim.
  * Version 6 adds voxel detail and smoothing. Older files use 0.1 mm with smoothing off.
@@ -25,7 +26,7 @@ import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSetti
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 8;
+const VERSION = 9;
 
 export function serializeDesign({ character, base, printScale, placement, clearanceMm, remesh }: Design): string {
   const choices = {
@@ -97,8 +98,11 @@ function placementOf(value: unknown, message: string): Placement {
   return { xMm: value.xMm, yMm: value.yMm, rotationDeg: value.rotationDeg };
 }
 
-export function readPlacement(value: unknown): Placement {
-  return placementOf(value, 'The Figure needs an X and Y position and a rotation.');
+export function readPlacement(value: unknown, version = VERSION): FigurePlacement {
+  const placement = placementOf(value, 'The Figure needs an X and Y position and a rotation.');
+  const liftMm = version < 9 ? CENTRED.liftMm : (isRecord(value) ? value.liftMm : undefined);
+  if (!finite(liftMm) || liftMm < 0) throw new Error('Figure lift must be zero or a positive number of millimetres.');
+  return { ...placement, liftMm };
 }
 
 export function readClearance(value: unknown): number {
@@ -164,7 +168,7 @@ function readDesign(json: string): Design {
   const character = readCharacter(document.character, document.version);
   const base = readBase(document.base, document.version);
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
-  const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement);
+  const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement, document.version);
   const clearanceMm = document.version < 5 ? DEFAULT_CLEARANCE_MM : readClearance(document.clearanceMm);
   const remesh = document.version < 6 ? { ...DEFAULT_REMESH } : readRemeshSettings(document.remesh);
   return { character, base, printScale, placement, clearanceMm, remesh };

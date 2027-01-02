@@ -1,4 +1,3 @@
-import { BASE } from '../core/design';
 import type { PreviewPieces } from '../core/buildPieces';
 import {
   formatScaleRatio,
@@ -6,7 +5,7 @@ import {
   matchingPreset,
   PRINT_SCALE_PRESETS,
 } from '../core/printScale';
-import { solidSizeMm, type PrintPieces } from '../geometry/solid';
+import { solidSizeMm } from '../geometry/solid';
 import type { RunAction } from './propPicker';
 
 function formatMm(value: number): string {
@@ -67,8 +66,8 @@ export function printScaleEditor(
     }
   }
 
-  function showReadouts({ base, figure }: PrintPieces): void {
-    const figureSize = solidSizeMm(figure, BASE.height);
+  function showReadouts({ base, figure, figureSeatMm }: PreviewPieces): void {
+    const figureSize = solidSizeMm(figure, figureSeatMm);
     const baseSize = solidSizeMm(base);
     figureReadout.textContent = formatMm(figureSize.height);
     baseReadout.textContent = `${baseSize.width.toFixed(1)} × ${baseSize.depth.toFixed(1)} mm`;
