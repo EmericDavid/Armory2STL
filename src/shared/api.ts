@@ -41,7 +41,7 @@ export interface Armory2StlApi {
   chooseInstall(): Promise<(Preview & { folder: string; races: PlayableRace[] }) | null>;
   setCharacter(character: Character): Promise<CharacterPreview>;
   searchProps(query: string, start: number): Promise<PropSearch>;
-  setProps(props: Prop[]): Promise<Solid>;
+  setProps(props: Prop[]): Promise<PreviewPieces>;
   /** Sets the Base size override (or null for automatic suggestion) and returns the rebuilt Base. */
   setBaseSize(sizeId: BaseSizeId | null): Promise<Solid>;
   setNameOnPlate(name: NameOnPlate): Promise<Solid>;

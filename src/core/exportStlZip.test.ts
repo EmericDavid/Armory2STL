@@ -7,6 +7,7 @@ import { exportFitTest } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
 import { DEFAULT_REMESH } from './remeshSettings';
 import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
+import { loadManifold } from '../geometry/manifold';
 import type { GameDataProvider, GameModelMesh, GameModelTexture } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
@@ -347,6 +348,100 @@ it.each([0, 0.15, 0.32, 0.5])('exports a small Fit Test with %f mm clearance per
   expectKeyedFit(plug, socket, clearance);
 });
 
+describe('fitting a Figure to a Prop', () => {
+  async function expectAssembly(files: Map<string, Uint8Array>) {
+    const base = readBinaryStl(files.get('Base.stl')!);
+    const figure = readBinaryStl(files.get('Figure.stl')!);
+    expectSingleSolid(base);
+    expectSingleSolid(figure);
+    const { Mesh, Manifold } = await loadManifold();
+    const solid = ({ vertices, triangles }: StlMesh) => new Manifold(new Mesh({
+      numProp: 3, vertProperties: new Float32Array(vertices), triVerts: new Uint32Array(triangles),
+    }));
+    const baseSolid = solid(base);
+    const seated = solid(figure);
+    const intersection = baseSolid.intersect(seated);
+    const interference = intersection.volume();
+    intersection.delete();
+    baseSolid.delete();
+    seated.delete();
+    expect(interference).toBeCloseTo(0, 4);
+    return { base, figure };
+  }
+
+  it.each([[2, 8.1], [2.025, 8.2]])('cuts into a crate scaled by %s beneath both feet without a Pillar', async (scale, liftMm) => {
+    const prop = { id: 1, xMm: 3, yMm: -2, rotationDeg: 90, scale };
+    const design = {
+      ...humanMale, printScale: 20, clearanceMm: 0.26,
+      placement: { xMm: 2, yMm: -2, rotationDeg: 90, liftMm },
+      base: { ...humanMale.base, props: [prop] },
+    };
+    const files = readZip(await exportStlZip(design, await withInvertedCrate()));
+    const { base, figure } = await expectAssembly(files);
+    // A Pillar around this Socket would widen the crate to over 7 mm.
+    const above = base.vertices.filter((_, i, v) => v[i - i % 3 + 2]! > BASE.height);
+    const { min, max } = bounds({ vertices: above, triangles: [] });
+    expect(max[0] - min[0]).toBeLessThan(7);
+    expect(bounds(figure).min[2]).toBeCloseTo(2 + liftMm, 4);
+    expectKeyedFit(figure, base, 0.26, 1.8 + liftMm);
+  });
+
+  it('keeps keyed walls and a floor when the soles rest on the rim of an open crate', async () => {
+    const prop = { id: 1, xMm: 0, yMm: -1, rotationDeg: 0, scale: 1.5 };
+    const design = {
+      ...humanMale, printScale: 20, placement: { ...humanMale.placement, liftMm: 6.1 },
+      base: { ...humanMale.base, props: [prop] },
+    };
+    const files = readZip(await exportStlZip(design, createFakeGameDataProvider()));
+    const { base, figure } = await expectAssembly(files);
+    expectKeyedFit(figure, base, 0.15, 7.9);
+  });
+
+  it.each([
+    { printScale: 20, footX: 6, rotationDeg: 0, clearanceMm: 0.23 },
+    { printScale: 20, footX: 4.1, rotationDeg: 0, clearanceMm: 0.23 },
+    { printScale: 25, footX: 3, rotationDeg: 90, clearanceMm: 0.23 },
+    { printScale: 20, footX: 2.4, rotationDeg: 90, clearanceMm: 0.5 },
+    { printScale: 20, footX: 2.2, rotationDeg: 90, clearanceMm: 0.15, crateOffset: 0.7 },
+  ])('fits both feet on the Base and crate at x = ±$footX mm', { timeout: 15_000 }, async (example) => {
+    const { printScale, footX, rotationDeg, clearanceMm } = example;
+    const data = await withInvertedCrate();
+    const character = await data.assembleCharacter(humanMale.character);
+    // Keep the hips fixed and lift the left sole to the 6.1 mm crate top.
+    const spread = footX / printScale - 0.12;
+    for (const { positions, boneIndices } of character.meshes) {
+      const leg = character.skeleton[boneIndices[0]!]!.name;
+      if (leg !== 'LegL' && leg !== 'LegR') continue;
+      for (let i = 0; i < positions.length; i += 3) {
+        const weight = Math.min(1, Math.max(0, (0.9 - positions[i + 2]!) / 0.65));
+        positions[i] = positions[i]! + (leg === 'LegL' ? spread : -spread) * weight;
+        if (leg === 'LegL') positions[i + 2] = positions[i + 2]! + 6.1 / printScale * weight;
+      }
+    }
+    const prop = {
+      id: 1, xMm: footX + (example.crateOffset ?? 0), yMm: -0.05 * printScale, rotationDeg, scale: 30 / printScale,
+    };
+    const design = {
+      ...humanMale, printScale, clearanceMm, base: { ...humanMale.base, props: [prop] },
+    };
+    const files = readZip(await exportStlZip(design, { ...data, assembleCharacter: async () => character }));
+    const { base, figure } = await expectAssembly(files);
+    expectKeyedFit(figure, base, clearanceMm, 1.8);
+    expectKeyedFit(figure, base, clearanceMm, 7.9, 8.1);
+    expect(Math.abs(centre(pointsAt(figure, 2))[0] + footX)).toBeLessThan(1);
+    expect(Math.abs(centre(pointsAt(figure, 8.1))[0] - footX)).toBeLessThan(1);
+  });
+});
+
+async function withInvertedCrate(): Promise<GameDataProvider> {
+  const data = createFakeGameDataProvider();
+  const crate = await data.loadProp(1);
+  for (const { positions } of crate.meshes) {
+    for (let z = 2; z < positions.length; z += 3) positions[z] = -positions[z]!;
+  }
+  return { ...data, async loadProp() { return crate; } };
+}
+
 describe('solidifying Game Model parts for export', () => {
   it('rejects a Prop blocking the Socket opening in the Base', { timeout: 15_000 }, async () => {
     const prop = { id: 1, xMm: 0, yMm: -1, rotationDeg: 0, scale: 1.5 };
@@ -356,15 +451,10 @@ describe('solidifying Game Model parts for export', () => {
   });
 
   it('fills a cavity when the Base seals the opening of an upside-down crate', async () => {
-    const data = createFakeGameDataProvider();
-    const crate = await data.loadProp(1);
-    for (const { positions } of crate.meshes) {
-      for (let z = 2; z < positions.length; z += 3) positions[z] = -positions[z]!;
-    }
     const prop = { id: 1, xMm: 10, yMm: 0, rotationDeg: 0, scale: 1 };
-    const files = await exportStlZip({ ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] } }, {
-      ...data, async loadProp() { return crate; },
-    });
+    const files = await exportStlZip(
+      { ...humanMale, base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [prop] } }, await withInvertedCrate(),
+    );
     expectSingleSolid(readBinaryStl(readZip(files).get('Base.stl')!));
   });
 
@@ -697,8 +787,9 @@ function centre(points: Point[]): Point {
   return [midpoint(points.map(([x]) => x)), midpoint(points.map(([, y]) => y))];
 }
 
-function expectKeyedFit(figure: StlMesh, base: StlMesh, clearance: number, socketFloor?: number): void {
-  const bottom = bounds(figure).min[2];
+function expectKeyedFit(
+  figure: StlMesh, base: StlMesh, clearance: number, socketFloor?: number, bottom = bounds(figure).min[2],
+): void {
   const floor = socketFloor ?? Math.min(...base.vertices.filter((z, i) => i % 3 === 2 && z > 0));
   expect(floor).toBeLessThan(bottom);
   expect(bottom).toBeLessThan(bounds(base).max[2]);

@@ -30,7 +30,9 @@ The bundled Oswald font supports Latin and Cyrillic lettering. If the name is to
 
 ## Fit the Figure to the Base
 
-Under **Figure on the Base**, enter X and Y offsets from the Base centre and a rotation in degrees, then click **Apply changes**. The Plug sits under the feet. Its clipped corner matches the Socket in the Base. If the Socket reaches the bevel, move the Figure inward or choose a larger Base. Figure height is measured from the top of the Base.
+Under **Figure on the Base**, enter X and Y offsets from the Base centre and a rotation in degrees, then click **Apply changes**. The Plug sits under the feet. Its clipped corner matches the Socket in the Base. If the Socket reaches the bevel, move the Figure inward or choose a larger Base. Figure height is measured from the soles.
+
+To stand on a Prop, set **Lift above Base (mm)** to the height of its top, then move the Prop under the feet. A raised Figure gets a Pillar until it rests on a Prop. For a Pose with one foot on the Base and one on a crate, leave lift at zero and scale the crate to meet the raised foot. Each contact height gets a matching Plug and Socket with the same clearance. Moving a Prop updates both pieces in the print preview.
 
 Clearance starts at 0.15 mm per side. **Export Fit Test** applies pending Figure changes and saves a zip of `Plug.stl` and `Socket.stl`. Print both flat, then turn the Plug over and align the clipped corners. Increase the clearance for a looser fit or decrease it for a tighter fit (0 to 0.5 mm per side). The app remembers your last clearance adjustment on this computer.
 

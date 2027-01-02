@@ -91,7 +91,7 @@ const figure = figureEditor(runAction, showPieces, (placement) => {
   textured.setPlacement(placement);
 });
 const surface = remeshEditor(runAction, showPieces);
-const editor = propEditor(scene, controls, runAction, updateBase);
+const editor = propEditor(scene, controls, runAction, showPieces);
 
 function showPieces(pieces: PreviewPieces): void {
   lastPieces = pieces;

@@ -27,7 +27,7 @@ let design: Design = {
   remesh: { ...DEFAULT_REMESH },
 };
 let suggestedBaseSizeId: BaseSizeId = DEFAULT_BASE_SIZE_ID;
-let socket: BuiltPieces['socket'];
+let sockets: BuiltPieces['sockets'];
 let install: string | undefined;
 const designFilters = [{ name: 'Design JSON', extensions: ['json'] }];
 
@@ -38,7 +38,7 @@ function effectiveBaseSizeId(sizeId: BaseSizeId | null = design.base.sizeId): Ba
 function runBuildBase(base: Design['base']) {
   return runGeometry('buildBase', {
     ...base,
-    socket,
+    sockets,
     sizeId: effectiveBaseSizeId(base.sizeId),
     printScale: design.printScale,
     remesh: design.remesh,
@@ -47,7 +47,7 @@ function runBuildBase(base: Design['base']) {
 
 function acceptPieces(next: Design, pieces: BuiltPieces) {
   suggestedBaseSizeId = pieces.suggested.id;
-  socket = pieces.socket;
+  sockets = pieces.sockets;
   design = next;
   const { base, figure, suggested, figureSeatMm } = pieces;
   return { base, figure, suggested, figureSeatMm };
@@ -159,9 +159,10 @@ ipcMain.handle(IPC.searchProps, (_event, query: string, start: number): ReturnTy
   runGeometry('searchProps', { query, start }),
 );
 
-ipcMain.handle(IPC.setProps, (_event, rawProps: unknown): ReturnType<Armory2StlApi['setProps']> =>
-  updateBase({ ...design.base, props: readBaseProps(rawProps) }),
-);
+ipcMain.handle(IPC.setProps, async (_event, rawProps: unknown): ReturnType<Armory2StlApi['setProps']> => {
+  const next = { ...design, base: { ...design.base, props: readBaseProps(rawProps) } };
+  return acceptPieces(next, await runGeometry('buildPieces', next));
+});
 
 ipcMain.handle(IPC.setBaseSize, (_event, value: unknown): ReturnType<Armory2StlApi['setBaseSize']> =>
   updateBase({ ...design.base, sizeId: readBaseSizeId(value) }),

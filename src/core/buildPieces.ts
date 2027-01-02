@@ -2,14 +2,12 @@ import type { Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
 import { BASE_SEGMENTS, baseRim, findBaseSize, fitsBaseTop, suggestBaseSize, type BaseSize, type BaseSizeId } from './baseSize';
 import { BASE, figureSeatHeight, type Design } from './design';
 import { applyNameOnPlate } from './nameOnPlate';
-import { attachPlug, contactProfile, cutSocket, offsetPlugProfile, PLUG_PROFILE } from './plug';
+import { attachPlug, cutSocket, figurePlugs, offsetPlugProfile, PLUG_PROFILE, socketBacking, type SocketSeat } from './plug';
 import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold, partCount } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify } from '../geometry/solidify';
 import type { GameDataProvider, GameModel, GameModelTexture, SurfaceMesh } from '../gameData/provider';
-
-const PILLAR_WALL_MM = 1.5;
 
 /** Preview-only geometry and RGBA textures for the textured view. Never exported. */
 export interface TexturedCharacter {
@@ -23,8 +21,8 @@ export interface PreviewPieces extends PrintPieces {
 }
 
 export interface BuiltPieces extends PreviewPieces {
-  /** Reuse the Socket and any Pillar when only the Base changes. */
-  socket: SocketSeat;
+  /** Reuse the Sockets and any Pillar for size and lettering edits. */
+  sockets: SocketSeat[];
   /** Preview-only Character meshes and composited textures for the textured view. */
   texturedCharacter: TexturedCharacter;
 }
@@ -43,13 +41,7 @@ function toTexturedCharacter(gameModel: GameModel): TexturedCharacter {
 
 export interface BaseBuild extends Pick<Design, 'printScale' | 'remesh'>, Pick<Design['base'], 'props' | 'nameOnPlate'> {
   sizeId: BaseSizeId;
-  socket: SocketSeat;
-}
-
-interface SocketSeat {
-  profile: SimplePolygon;
-  topMm: number;
-  pillarOutline?: SimplePolygon;
+  sockets: SocketSeat[];
 }
 
 function seatFootprint(socket: SocketSeat): SimplePolygon {
@@ -61,7 +53,7 @@ export type PieceStage = 'figure' | 'base';
 /**
  * Turns a Design into its two printable pieces, in millimetres, Z up: the
  * Base resting on z = 0, centred on the origin, and the Figure seated on
- * the Base or its Pillar.
+ * the Base, a Prop or a Pillar.
  */
 export async function buildPieces(
   design: Design, gameData: GameDataProvider, onStage?: (stage: PieceStage) => void,
@@ -69,65 +61,39 @@ export async function buildPieces(
   onStage?.('figure');
   const wasm = await loadManifold();
   const gameModel = await gameData.assembleCharacter(design.character);
-  const { placement, clearanceMm, printScale, remesh } = design;
+  const { placement, printScale, remesh } = design;
   const figure = solidify(wasm, gameModel, printScale, remesh);
-  let figureSolid: Solid;
-  let socket: SocketSeat;
   const topMm = figureSeatHeight(placement);
+  const rotated = figure.rotate(0, 0, placement.rotationDeg);
+  const standing = rotated.translate(placement.xMm, placement.yMm, topMm - figure.boundingBox().min[2]);
+  rotated.delete();
+  figure.delete();
   try {
-    const plug = contactProfile(wasm, figure, placement, remesh.voxelMm);
-    socket = { profile: offsetPlugProfile(wasm, plug, clearanceMm), topMm };
-    if (topMm > BASE.height) {
-      socket.pillarOutline = offsetPlugProfile(wasm, plug, clearanceMm + PILLAR_WALL_MM);
-    }
-    const rotated = figure.rotate(0, 0, placement.rotationDeg);
-    const standing = rotated.translate(placement.xMm, placement.yMm, topMm - figure.boundingBox().min[2]);
-    rotated.delete();
-    try {
-      figureSolid = toSolid(attachPlug(wasm, standing, plug, topMm), 'Figure');
-    } finally {
-      standing.delete();
-    }
+    onStage?.('base');
+    return await withPlacedProps(wasm, gameData, { printScale, remesh, props: design.base.props }, props => {
+      const plugs = figurePlugs(wasm, standing, props, design);
+      const sockets = plugs.map(plug => plug.socket);
+      const figureSolid = finishPiece('Figure', standing, plugs, (piece, { profile, socket }) =>
+        attachPlug(wasm, piece, profile, socket.topMm));
+      const suggested = suggestBaseSize(figureSolid, sockets.flatMap(seatFootprint));
+      const sizeId = design.base.sizeId ?? suggested.id;
+      const base = assembleBase(wasm, sizeId, design.base.nameOnPlate, sockets, props);
+      return {
+        base, figure: figureSolid, sockets, suggested, figureSeatMm: topMm, texturedCharacter: toTexturedCharacter(gameModel),
+      };
+    });
   } finally {
-    figure.delete();
+    standing.delete();
   }
-  const suggested = suggestBaseSize(figureSolid, seatFootprint(socket));
-  const sizeId = design.base.sizeId ?? suggested.id;
-  onStage?.('base');
-  const base = await buildBase({ ...design.base, sizeId, printScale, remesh, socket }, gameData);
-  return {
-    base, figure: figureSolid, socket, suggested, figureSeatMm: topMm, texturedCharacter: toTexturedCharacter(gameModel),
-  };
 }
 
-export async function buildBase(
-  { sizeId, props, nameOnPlate, printScale, remesh, socket }: BaseBuild,
-  gameData: GameDataProvider,
-): Promise<Solid> {
-  const size = findBaseSize(sizeId);
-  if (!size) throw new Error(`Unknown Base size: ${sizeId}.`);
-  const wasm = await loadManifold();
-  const { Manifold } = wasm;
-  const { height } = BASE;
-  const rim = baseRim(size);
-  if (!fitsBaseTop(rim, seatFootprint(socket))) {
-    const feature = socket.pillarOutline ? 'Pillar' : 'Socket';
-    throw new Error(`The ${feature} crosses the rim. Move the Figure inward or choose a larger Base.`);
-  }
-  const baseSolid = createBaseSolid(wasm, rim);
-  const parts = [baseSolid];
+async function withPlacedProps<T>(
+  wasm: ManifoldToplevel, gameData: GameDataProvider,
+  { props, printScale, remesh }: Pick<BaseBuild, 'props' | 'printScale' | 'remesh'>,
+  build: (placed: Manifold[]) => T,
+): Promise<T> {
+  const placed: Manifold[] = [];
   try {
-    if (nameOnPlate.text.trim()) {
-      parts[0] = applyNameOnPlate(wasm, baseSolid, size, nameOnPlate);
-      baseSolid.delete();
-    }
-    if (socket.pillarOutline) {
-      // Start inside the Base so the union joins the Pillar with positive volume.
-      const bottom = height - BASE.bevel;
-      const pillar = Manifold.extrude(socket.pillarOutline, socket.topMm - bottom);
-      parts.push(pillar.translate(0, 0, bottom));
-      pillar.delete();
-    }
     for (const prop of props) {
       const gameModel = await gameData.loadProp(prop.id);
       const sinkMm = 2 * remesh.voxelMm;
@@ -136,20 +102,82 @@ export async function buildBase(
       const centred = solid.translate(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]);
       const rotated = centred.rotate(0, 0, prop.rotationDeg);
       // Sink the lowest point two voxels into the top so contact has positive volume.
-      parts.push(rotated.translate(prop.xMm, prop.yMm, height - sinkMm));
+      placed.push(rotated.translate(prop.xMm, prop.yMm, BASE.height - sinkMm));
       rotated.delete();
       centred.delete();
       solid.delete();
     }
-    const fused = Manifold.union(parts);
-    try {
-      return toSolid(cutSocket(wasm, fused, socket.profile, socket.topMm), 'Base');
-    } finally {
-      fused.delete();
+    return build(placed);
+  } finally {
+    for (const prop of placed) prop.delete();
+  }
+}
+
+export async function buildBase(input: BaseBuild, gameData: GameDataProvider): Promise<Solid> {
+  const wasm = await loadManifold();
+  return withPlacedProps(wasm, gameData, input, props =>
+    assembleBase(wasm, input.sizeId, input.nameOnPlate, input.sockets, props));
+}
+
+function assembleBase(
+  wasm: ManifoldToplevel, sizeId: BaseSizeId, nameOnPlate: Design['base']['nameOnPlate'],
+  sockets: SocketSeat[], props: Manifold[],
+): Solid {
+  const size = findBaseSize(sizeId);
+  if (!size) throw new Error(`Unknown Base size: ${sizeId}.`);
+  const { Manifold } = wasm;
+  const { height } = BASE;
+  const rim = baseRim(size);
+  const baseSolid = createBaseSolid(wasm, rim);
+  const parts = [baseSolid];
+  try {
+    if (nameOnPlate.text.trim()) {
+      parts[0] = applyNameOnPlate(wasm, baseSolid, size, nameOnPlate);
+      baseSolid.delete();
     }
+    for (const socket of sockets) {
+      if (!fitsBaseTop(rim, seatFootprint(socket))) {
+        const feature = socket.pillarOutline ? 'Pillar' : 'Socket';
+        throw new Error(`The ${feature} crosses the rim. Move the Figure inward or choose a larger Base.`);
+      }
+      if (!socket.pillarOutline) {
+        if (socket.topMm > BASE.height) parts.push(socketBacking(wasm, socket));
+        continue;
+      }
+      // Start inside the Base so the union joins the Pillar with positive volume.
+      const bottom = height - BASE.bevel;
+      const pillar = Manifold.extrude(socket.pillarOutline, socket.topMm - bottom);
+      parts.push(pillar.translate(0, 0, bottom));
+      pillar.delete();
+    }
+    for (const [index, prop] of props.entries()) {
+      const sink = Math.max(...sockets.map(s => s.propSinkMm[index] ?? 0));
+      parts.push(prop.translate(0, 0, -sink));
+    }
+    const fused = Manifold.union(parts);
+    parts.push(fused);
+    return finishPiece('Base', fused, sockets, (piece, socket) =>
+      cutSocket(wasm, piece, socket.profile, socket.topMm));
   } finally {
     for (const part of parts) part.delete();
   }
+}
+
+/** The caller owns the original. Release each intermediate after the next boolean. */
+function finishPiece<T>(
+  name: 'Figure' | 'Base', original: Manifold, fittings: T[], apply: (piece: Manifold, fitting: T) => Manifold,
+): Solid {
+  let result: Manifold | undefined;
+  for (const fitting of fittings) {
+    const previous = result;
+    try {
+      result = apply(previous ?? original, fitting);
+    } finally {
+      previous?.delete();
+    }
+  }
+  if (!result) throw new Error('The Figure needs a Plug and Socket.');
+  return toSolid(result, name);
 }
 
 /** Use the same key and cut as the figurine, on two small, flat-backed blocks. */

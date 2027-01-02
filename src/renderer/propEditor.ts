@@ -2,10 +2,10 @@ import { MathUtils, Object3D, type Scene } from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { BASE, type Prop } from '../core/design';
-import type { Solid } from '../geometry/solid';
+import type { PreviewPieces } from '../core/buildPieces';
 import { propPicker, type RunAction } from './propPicker';
 
-export function propEditor(scene: Scene, orbit: OrbitControls, run: RunAction, showBase: (base: Solid) => void) {
+export function propEditor(scene: Scene, orbit: OrbitControls, run: RunAction, showPieces: (pieces: PreviewPieces) => void) {
   const editor = document.querySelector<HTMLFieldSetElement>('#editor')!;
   const placement = document.querySelector<HTMLFormElement>('#placement')!;
   const selected = document.querySelector<HTMLSelectElement>('#placed')!;
@@ -50,9 +50,9 @@ export function propEditor(scene: Scene, orbit: OrbitControls, run: RunAction, s
   selected.onchange = select;
 
   function apply(updated: Prop[], index: number): void {
-    void run('Rebuilding the Base…', 'Could not change the Base.', async () => {
+    void run('Rebuilding the Base and Figure…', 'Could not change the Base.', async () => {
       try {
-        showBase(await window.armory2stl.setProps(updated));
+        showPieces(await window.armory2stl.setProps(updated));
         showProps(updated, index);
         return '';
       } catch (error) {
