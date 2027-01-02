@@ -63,7 +63,7 @@ function overlayChannel(base, blend) {
 		: 1 - 2 * (1 - base) * (1 - blend);
 }
 
-function blendPixel(dst, dstOfs, sr, sg, sb, sa, blendMode) {
+function blendPixel(dst, dstOfs, sr, sg, sb, sa, blendMode, preserveCutoutAlpha) {
 	// None (0) and Blit (1): straight copy preserving albedo RGB and alpha mask.
 	if (blendMode === 0 || blendMode === 1) {
 		dst[dstOfs] = clampByte(sr);
@@ -105,6 +105,10 @@ function blendPixel(dst, dstOfs, sr, sg, sb, sa, blendMode) {
 		return;
 	}
 
+	const isModulation = blendMode >= 4 && blendMode <= 8;
+	if (preserveCutoutAlpha && isModulation && da === 0)
+		return;
+
 	if (blendMode === 4) { // Multiply
 		rr = dr * rr;
 		rg = dg * rg;
@@ -130,7 +134,8 @@ function blendPixel(dst, dstOfs, sr, sg, sb, sa, blendMode) {
 	dst[dstOfs] = clampByte((rr * a + dr * invA) * 255);
 	dst[dstOfs + 1] = clampByte((rg * a + dg * invA) * 255);
 	dst[dstOfs + 2] = clampByte((rb * a + db * invA) * 255);
-	dst[dstOfs + 3] = clampByte((a + da * invA) * 255);
+	if (!preserveCutoutAlpha || !isModulation)
+		dst[dstOfs + 3] = clampByte((a + da * invA) * 255);
 }
 
 /**
@@ -146,16 +151,19 @@ function blendPixel(dst, dstOfs, sr, sg, sb, sa, blendMode) {
  *   section: { X: number, Y: number, Width: number, Height: number },
  *   image: { width: number, height: number, rgba: Uint8Array },
  * }>} layers
+ * @param {{ transparentBackground?: boolean }} [options]
  * @returns {{ width: number, height: number, rgba: Uint8Array }}
  */
-export function compositeCharacterTexture(width, height, layers) {
+export function compositeCharacterTexture(width, height, layers, { transparentBackground = false } = {}) {
 	const rgba = new Uint8Array(width * height * 4);
-	// Match CharMaterialRenderer's neutral grey background for any uncovered seam pixels.
-	for (let i = 0; i < rgba.length; i += 4) {
-		rgba[i] = 128;
-		rgba[i + 1] = 128;
-		rgba[i + 2] = 128;
-		rgba[i + 3] = 255;
+	if (!transparentBackground) {
+		// Match CharMaterialRenderer's neutral grey background for uncovered skin seam pixels.
+		for (let i = 0; i < rgba.length; i += 4) {
+			rgba[i] = 128;
+			rgba[i + 1] = 128;
+			rgba[i + 2] = 128;
+			rgba[i + 3] = 255;
+		}
 	}
 
 	const ordered = layers
@@ -187,12 +195,12 @@ export function compositeCharacterTexture(width, height, layers) {
 					blendPixel(
 						rgba, dstOfs,
 						image.rgba[srcOfs], image.rgba[srcOfs + 1], image.rgba[srcOfs + 2], image.rgba[srcOfs + 3],
-						blendMode,
+						blendMode, transparentBackground,
 					);
 				} else {
 					const fx = (lx + 0.5) * image.width / secW - 0.5;
 					sampleChannelBilinear(image.rgba, image.width, image.height, fx, fy, sample);
-					blendPixel(rgba, dstOfs, sample[0], sample[1], sample[2], sample[3], blendMode);
+					blendPixel(rgba, dstOfs, sample[0], sample[1], sample[2], sample[3], blendMode, transparentBackground);
 				}
 			}
 		}

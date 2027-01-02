@@ -7,7 +7,7 @@ import { exportFitTest } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
 import { DEFAULT_REMESH } from './remeshSettings';
 import { createFakeGameDataProvider, rigidPart } from '../gameData/fakeProvider';
-import type { GameDataProvider, GameModelMesh } from '../gameData/provider';
+import type { GameDataProvider, GameModelMesh, GameModelTexture } from '../gameData/provider';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
 
 const humanMale: Design = {
@@ -399,6 +399,243 @@ describe('solidifying Game Model parts for export', () => {
     const sheet = (z: number) => rigidPart([0, 0, z, 0.1, 0, z, 0, 0.1, z], [0, 1, 2]);
     await expect(exportFigure([sheet(0), sheet(0.2)])).rejects.toThrow(/disconnected.*coarser Detail/);
   });
+
+  it('keeps transparent gaps on an alpha-masked card while leaving opaque cards solid', async () => {
+    const widthMm = 12;
+    const heightMm = 10;
+    const widthYards = widthMm / DEFAULT_PRINT_SCALE;
+    const heightYards = heightMm / DEFAULT_PRINT_SCALE;
+    const texture = alphaTexture(120, 100, (u, v) => {
+      const xMm = (u - 0.5) * widthMm;
+      const zMm = (1 - v) * heightMm;
+      if (zMm < 2.5) return true; // Solid root anchored to the Plug.
+      const inGap = (xMm > -3.5 && xMm < -1.5) || (xMm > 1.5 && xMm < 3.5);
+      const inWindow = Math.abs(xMm) < 0.7 && zMm > 5.5 && zMm < 7.5;
+      return !inGap && !inWindow;
+    });
+    const cutout = await exportFigure([alphaCard(widthYards, heightYards, true)], [texture]);
+    const slab = await exportFigure([alphaCard(widthYards, heightYards, false)], [texture]);
+
+    expectSingleSolid(cutout);
+    expectSingleSolid(slab);
+    expect(volume(cutout)).toBeLessThan(volume(slab) - 5);
+
+    // Rays pass straight through the transparent gaps and interior window on the alpha-masked card.
+    const zTop = BASE.height + 7;
+    const zWindow = BASE.height + 6.5;
+    expect(frontAt(cutout, -2.5, zTop)).toBe(Infinity);
+    expect(frontAt(cutout, 2.5, zTop)).toBe(Infinity);
+    expect(frontAt(cutout, 0, zWindow)).toBe(Infinity);
+
+    // Opaque strands stay solid with a ~0.3 mm wall.
+    for (const [x, z] of [[-4.75, zTop], [0, BASE.height + 9], [4.75, zTop]] as const) {
+      expect(frontAt(cutout, x, z)).toBeLessThan(0);
+    }
+    const abovePlug = cutout.vertices.filter((_, i, v) => v[i - i % 3 + 2]! > BASE.height + 3);
+    const strandBounds = bounds({ vertices: abovePlug, triangles: [] });
+    expect(strandBounds.max[1] - strandBounds.min[1]).toBeCloseTo(0.3, 1);
+
+    // Without alphaTest, the same texture prints as an uncut slab.
+    expect(frontAt(slab, -2.5, zTop)).toBeLessThan(0);
+    expect(frontAt(slab, 0, zWindow)).toBeLessThan(0);
+  });
+
+  it('keeps cut-out bits thinner than the detail size watertight', async () => {
+    const sizeYards = 10 / DEFAULT_PRINT_SCALE;
+    const cases = [
+      // 0.03 mm opaque strands (0.3 voxels wide at 0.1 mm detail) on a rotated card.
+      {
+        card: alphaCard(sizeYards, sizeYards, true, { rotationDeg: 37 }),
+        texture: alphaTexture(333, 333, (u, v) => v > 0.7 || Math.abs(u - 0.3) < 0.0015 || Math.abs(u - 0.7) < 0.0015),
+      },
+      // 0.05 mm diagonal strands on a rotated card that alias across voxel centres.
+      {
+        card: alphaCard(sizeYards, sizeYards, true, { rotationDeg: 23 }),
+        texture: alphaTexture(200, 200, (u, v) => v > 0.7 || ((((u - v) * 200) % 40) + 40) % 40 < 1),
+      },
+      // 0.04 mm transparent slit (0.4 voxels wide) on a rotated card.
+      {
+        card: alphaCard(sizeYards, sizeYards, true, { rotationDeg: 19 }),
+        texture: alphaTexture(250, 250, (u, v) => !(Math.abs(u - 0.5) < 0.002 && v > 0.15 && v < 0.85)),
+      },
+      // 0.05 mm checkerboard (half a voxel per square).
+      {
+        card: alphaCard(sizeYards, sizeYards, true),
+        texture: alphaTexture(200, 200, (u, v) => ((Math.floor(u * 200) + Math.floor(v * 200)) & 1) === 0),
+      },
+    ];
+    for (const { card, texture } of cases) {
+      expectSingleSolid(await exportFigure([card], [texture]));
+    }
+  });
+
+  it('keeps cut-out gaps with repeating UVs and when smoothing is enabled', async () => {
+    const widthMm = 12;
+    const heightMm = 10;
+    const card = alphaCard(widthMm / DEFAULT_PRINT_SCALE, heightMm / DEFAULT_PRINT_SCALE, true, { uvScale: 2 });
+    // One vertical transparent notch in the upper half of each tile; uvScale=2 repeats it twice across X.
+    const texture = alphaTexture(
+      64, 64,
+      (u, v) => v > 0.7 || u < 0.35 || u > 0.65,
+      true, true,
+    );
+    const smoothed = await exportFigure([card], [texture], { remesh: { voxelMm: 0.1, smoothing: true } });
+    expectSingleSolid(smoothed);
+
+    // Upper half (tile v in [0, 0.5], i.e. z in [9, 14] mm) has two transparent gaps at x = -3 mm and x = +3 mm.
+    const zGap = BASE.height + 8;
+    expect(frontAt(smoothed, -3, zGap)).toBe(Infinity);
+    expect(frontAt(smoothed, 3, zGap)).toBe(Infinity);
+    expect(frontAt(smoothed, 0, zGap)).toBeLessThan(0);
+    expect(frontAt(smoothed, -5.5, zGap)).toBeLessThan(0);
+    expect(frontAt(smoothed, 5.5, zGap)).toBeLessThan(0);
+  });
+
+  it('still refuses unrelated opaque islands when an alpha-masked card is present', async () => {
+    const widthYards = 10 / DEFAULT_PRINT_SCALE;
+    const heightYards = 6 / DEFAULT_PRINT_SCALE;
+    const card = alphaCard(widthYards, heightYards, true);
+    const texture = alphaTexture(64, 64, (u, v) => v > 0.5 || Math.abs(u - 0.5) > 0.2);
+    const floatingOpaque = rigidPart([0, 0, 0.5, 0.1, 0, 0.5, 0, 0.1, 0.5], [0, 1, 2]);
+    await expect(exportFigure([card, floatingOpaque], [texture])).rejects.toThrow(/disconnected.*coarser Detail/);
+  });
+
+  it('keeps narrow transparent slits open across internal mesh edges and prunes nearby floating flecks', async () => {
+    const widthMm = 10;
+    const heightMm = 10;
+    const widthYards = widthMm / DEFAULT_PRINT_SCALE;
+    const heightYards = heightMm / DEFAULT_PRINT_SCALE;
+    // Split the card into three strips whose internal edges sit at x = -0.15 mm and +0.15 mm,
+    // immediately outside a 0.28 mm transparent slit (x in (-0.14, +0.14) mm).
+    const xs = [-5, -0.15, 0.15, 5].map((x) => x / DEFAULT_PRINT_SCALE);
+    const us = [0, 0.485, 0.515, 1];
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      positions.push(xs[i]!, 0, 0, xs[i]!, 0, heightYards);
+      uvs.push(us[i]!, 1, us[i]!, 0);
+    }
+    for (let strip = 0; strip < 3; strip++) {
+      const b = strip * 2;
+      indices.push(b, b + 2, b + 3, b, b + 3, b + 1);
+    }
+    const splitCard = rigidPart(positions, indices);
+    splitCard.uvs = new Float32Array(uvs);
+    splitCard.materialGroups = [{ start: 0, count: indices.length, textureIndex: 0, alphaTest: true }];
+    const slitTexture = alphaTexture(1000, 100, (u, v) => {
+      const xMm = (u - 0.5) * widthMm;
+      const zMm = (1 - v) * heightMm;
+      return zMm < 2.5 || Math.abs(xMm) >= 0.14;
+    });
+    for (const smoothing of [false, true]) {
+      const figure = await exportFigure([splitCard], [slitTexture], { remesh: { voxelMm: 0.1, smoothing } });
+      expectSingleSolid(figure);
+      expect(frontAt(figure, 0, BASE.height + 6)).toBe(Infinity);
+      expect(frontAt(figure, -1, BASE.height + 6)).toBeLessThan(0);
+      expect(frontAt(figure, 1, BASE.height + 6)).toBeLessThan(0);
+    }
+
+    // An alpha card hovering 0.38 mm off an opaque wall with a detached alpha fleck stays one solid.
+    const opaqueWall = rigidPart([
+      -widthYards / 2, 0, 0, widthYards / 2, 0, 0,
+      widthYards / 2, 0, heightYards, -widthYards / 2, 0, heightYards,
+    ], [0, 1, 2, 0, 2, 3]);
+    const yOffset = 0.38 / DEFAULT_PRINT_SCALE;
+    const hoveringCard = rigidPart([
+      -widthYards / 2, yOffset, 0, widthYards / 2, yOffset, 0,
+      widthYards / 2, yOffset, heightYards, -widthYards / 2, yOffset, heightYards,
+    ], [0, 1, 2, 0, 2, 3]);
+    hoveringCard.uvs = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]);
+    hoveringCard.materialGroups = [{ start: 0, count: 6, textureIndex: 0, alphaTest: true }];
+    const fleckTexture = alphaTexture(100, 100, (u, v) => Math.abs(u - 0.5) < 0.015 && Math.abs(v - 0.5) < 0.015);
+    expectSingleSolid(await exportFigure([opaqueWall, hoveringCard], [fleckTexture]));
+  });
+
+  it('keeps symmetric 1-texel gaps and stretched-UV cutouts accurate', async () => {
+    // 10-texel-wide texture on a 10 mm card: 1 texel = 1 mm; 1-texel transparent gap at u in [0.5, 0.6] (x in [0, 1] mm).
+    const card = alphaCard(10 / DEFAULT_PRINT_SCALE, 10 / DEFAULT_PRINT_SCALE, true);
+    const coarseTex = alphaTexture(10, 10, (u, v) => v > 0.7 || u < 0.5 || u >= 0.6);
+    const figure = await exportFigure([card], [coarseTex]);
+    expectSingleSolid(figure);
+    expect(frontAt(figure, 0.5, BASE.height + 6)).toBe(Infinity);
+    expect(frontAt(figure, -0.5, BASE.height + 6)).toBeLessThan(0);
+    expect(frontAt(figure, 1.5, BASE.height + 6)).toBeLessThan(0);
+
+    // 10:1 stretched card (20 mm wide x 2 mm tall above a 2 mm root -> 20 x 4 mm) with a horizontal gap.
+    const stretchedCard = alphaCard(20 / DEFAULT_PRINT_SCALE, 4 / DEFAULT_PRINT_SCALE, true);
+    const stretchedTex = alphaTexture(100, 100, (u, v) => {
+      // Bottom half (v >= 0.5) solid root; upper half has a centered 1.2 mm horizontal window in V.
+      if (v >= 0.5) return true;
+      return !(Math.abs(u - 0.5) < 0.3 && v > 0.1 && v < 0.4);
+    });
+    const stretched = await exportFigure([stretchedCard], [stretchedTex]);
+    expectSingleSolid(stretched);
+    expect(frontAt(stretched, 0, BASE.height + 3)).toBe(Infinity);
+    expect(frontAt(stretched, -8, BASE.height + 3)).toBeLessThan(0);
+    expect(frontAt(stretched, 8, BASE.height + 3)).toBeLessThan(0);
+  });
+
+  it('keeps transparent gaps and preserves multiple cards on an alpha-masked Prop fused into the Base', { timeout: 15_000 }, async () => {
+    const widthMm = 8;
+    const heightMm = 6;
+    const half = widthMm / 2 / DEFAULT_PRINT_SCALE;
+    const h = heightMm / DEFAULT_PRINT_SCALE;
+    const yOff = 1.5 / DEFAULT_PRINT_SCALE;
+    const makePropCard = (y: number, alphaTest: boolean) => {
+      const m = rigidPart([-half, y, 0, half, y, 0, half, y, h, -half, y, h], [0, 1, 2, 0, 2, 3]);
+      m.uvs = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]);
+      m.materialGroups = [{ start: 0, count: 6, textureIndex: 0, alphaTest }];
+      return m;
+    };
+    const propTex = alphaTexture(80, 60, (u, v) => {
+      const xMm = (u - 0.5) * widthMm;
+      const zMm = (1 - v) * heightMm;
+      return zMm < 2 || Math.abs(xMm) > 1.2;
+    });
+    const figureBlock = rigidPart([
+      -0.15, -0.08, 0, 0.15, -0.08, 0, 0.15, 0.08, 0, -0.15, 0.08, 0,
+      -0.15, -0.08, 0.2, 0.15, -0.08, 0.2, 0.15, 0.08, 0.2, -0.15, 0.08, 0.2,
+    ], [
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+      1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ]);
+    const exportBaseWithProp = async (alphaTest: boolean, xMm: number) => {
+      const propModel = {
+        meshes: [makePropCard(-yOff, alphaTest), makePropCard(yOff, alphaTest)],
+        skeleton: [{ name: 'Root', parent: -1, pivot: [0, 0, 0] as [number, number, number] }],
+        animations: [],
+        attachments: [],
+        textures: [propTex],
+      };
+      const files = await exportStlZip({
+        ...humanMale,
+        base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32', props: [{ id: 1, xMm, yMm: 0, rotationDeg: 0, scale: 1 }] },
+      }, {
+        ...createFakeGameDataProvider(),
+        assembleCharacter: async () => ({ meshes: [figureBlock], skeleton: [], animations: [], attachments: [] }),
+        loadProp: async () => propModel,
+      });
+      return readBinaryStl(readZip(files).get('Base.stl')!);
+    };
+
+    const cutoutBase = await exportBaseWithProp(true, 9);
+    const slabBase = await exportBaseWithProp(false, 9);
+    expectSingleSolid(cutoutBase);
+    expect(volume(cutoutBase)).toBeLessThan(volume(slabBase) - 1);
+
+    // Both cards at y = -1.5 mm and y = +1.5 mm remain fused above the 4 mm Base top.
+    const aboveTop = cutoutBase.vertices.filter((_, i, v) => v[i - i % 3 + 2]! > BASE.height + 1);
+    const propBounds = bounds({ vertices: aboveTop, triangles: [] });
+    expect(propBounds.min[1]).toBeLessThan(-1.2);
+    expect(propBounds.max[1]).toBeGreaterThan(1.2);
+    // Transparent centre gap at x = 9 mm passes straight through both cards.
+    expect(frontAt(cutoutBase, 9, BASE.height + 4)).toBe(Infinity);
+    expect(frontAt(slabBase, 9, BASE.height + 4)).toBeLessThan(0);
+
+    // A pure alpha-masked Prop placed off the Base is still rejected as disconnected.
+    await expect(exportBaseWithProp(true, 23)).rejects.toThrow(/Base.*disconnected/);
+  });
 });
 
 type Point = [number, number];
@@ -468,7 +705,51 @@ function expectSingleSolid(piece: StlMesh): void {
   expect(volume(piece)).toBeGreaterThan(0);
 }
 
-async function exportFigure(meshes: GameModelMesh[]): Promise<StlMesh> {
+function alphaTexture(
+  width: number,
+  height: number,
+  isOpaque: (u: number, v: number) => boolean,
+  wrapS = false,
+  wrapT = false,
+): GameModelTexture {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      rgba[i] = 180;
+      rgba[i + 1] = 180;
+      rgba[i + 2] = 180;
+      rgba[i + 3] = isOpaque((x + 0.5) / width, (y + 0.5) / height) ? 255 : 0;
+    }
+  }
+  return { width, height, rgba, wrapS, wrapT };
+}
+
+function alphaCard(
+  widthYards: number,
+  heightYards: number,
+  alphaTest: boolean,
+  { rotationDeg = 0, uvScale = 1 }: { rotationDeg?: number; uvScale?: number } = {},
+): GameModelMesh {
+  const half = widthYards / 2;
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners: Array<[number, number, number]> = [
+    [-half, 0, 0], [half, 0, 0], [half, 0, heightYards], [-half, 0, heightYards],
+  ];
+  const positions = corners.flatMap(([x, y, z]) => [x * cos - y * sin, x * sin + y * cos, z]);
+  const mesh = rigidPart(positions, [0, 1, 2, 0, 2, 3]);
+  mesh.uvs = new Float32Array([0, uvScale, uvScale, uvScale, uvScale, 0, 0, 0]);
+  mesh.materialGroups = [{ start: 0, count: 6, textureIndex: 0, alphaTest }];
+  return mesh;
+}
+
+async function exportFigure(
+  meshes: GameModelMesh[],
+  textures?: GameModelTexture[],
+  overrides?: Partial<Design>,
+): Promise<StlMesh> {
   const provider: GameDataProvider = {
     ...createFakeGameDataProvider(),
     async assembleCharacter() {
@@ -477,10 +758,11 @@ async function exportFigure(meshes: GameModelMesh[]): Promise<StlMesh> {
         skeleton: [{ name: 'Root', parent: -1, pivot: [0, 0, 0] }],
         animations: [],
         attachments: [],
+        ...(textures ? { textures } : {}),
       };
     },
   };
-  const files = readZip(await exportStlZip(humanMale, provider));
+  const files = readZip(await exportStlZip({ ...humanMale, ...overrides }, provider));
   return readBinaryStl(files.get('Figure.stl')!);
 }
 

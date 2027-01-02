@@ -7,11 +7,11 @@ import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold, partCount } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify } from '../geometry/solidify';
-import type { GameDataProvider, GameModel, GameModelMesh, GameModelTexture } from '../gameData/provider';
+import type { GameDataProvider, GameModel, GameModelTexture, SurfaceMesh } from '../gameData/provider';
 
 /** Preview-only geometry and RGBA textures for the textured view. Never exported. */
 export interface TexturedCharacter {
-  meshes: Array<Pick<GameModelMesh, 'positions' | 'indices' | 'uvs' | 'materialGroups'>>;
+  meshes: SurfaceMesh[];
   textures: GameModelTexture[];
 }
 
@@ -57,7 +57,7 @@ export async function buildPieces(
   const wasm = await loadManifold();
   const gameModel = await gameData.assembleCharacter(design.character);
   const { placement, clearanceMm, printScale, remesh } = design;
-  const figure = solidify(wasm, gameModel.meshes, printScale, remesh);
+  const figure = solidify(wasm, gameModel, printScale, remesh);
   let figureSolid: Solid;
   let socket: SimplePolygon;
   try {
@@ -99,12 +99,13 @@ export async function buildBase(
     }
     for (const prop of props) {
       const gameModel = await gameData.loadProp(prop.id);
-      const solid = solidify(wasm, gameModel.meshes, printScale * prop.scale, remesh);
+      const sinkMm = 2 * remesh.voxelMm;
+      const solid = solidify(wasm, gameModel, printScale * prop.scale, remesh, { groundBandMm: sinkMm });
       const { min, max } = solid.boundingBox();
       const centred = solid.translate(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]);
       const rotated = centred.rotate(0, 0, prop.rotationDeg);
       // Sink the lowest point two voxels into the top so contact has positive volume.
-      parts.push(rotated.translate(prop.xMm, prop.yMm, height - 2 * remesh.voxelMm));
+      parts.push(rotated.translate(prop.xMm, prop.yMm, height - sinkMm));
       rotated.delete();
       centred.delete();
       solid.delete();

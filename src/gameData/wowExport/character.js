@@ -40,6 +40,10 @@ const ANIM_NAMES = {
 	91: 'Mount', 94: 'MountSpecial',
 };
 
+function isSkinCompositeType(textureType) {
+	return textureType === SKIN_TEXTURE_TYPE || textureType === SKIN_EXTRA_TEXTURE_TYPE;
+}
+
 /**
  * Rotate native M2 Z-up (+X forward, +Y left, +Z up) by -90 deg around Z
  * into print/preview Z-up (-Y forward, +X left, +Z up).
@@ -578,18 +582,18 @@ export async function loadCharacterTables(getFile, dbDefs) {
 					continue;
 
 				const textureType = layerDef.TextureType;
-				if (textureType !== SKIN_TEXTURE_TYPE && textureType !== SKIN_EXTRA_TEXTURE_TYPE) {
-					replaceableByType.set(textureType, entry.fileDataId);
+				const isSkin = isSkinCompositeType(textureType);
+				const modelMaterial = layoutMaterials?.get(textureType);
+				if (!modelMaterial || modelMaterial.width <= 0 || modelMaterial.height <= 0) {
+					if (!isSkin)
+						replaceableByType.set(textureType, entry.fileDataId);
 					continue;
 				}
 
-				const modelMaterial = layoutMaterials?.get(textureType);
-				if (!modelMaterial)
-					continue;
-
 				const mask = layerDef.TextureSectionTypeBitMask;
+				const fullRect = mask === -1 || mask === 0xFFFFFFFF || (!isSkin && mask === 0);
 				const sections = [];
-				if (mask === -1 || mask === 0xFFFFFFFF) {
+				if (fullRect) {
 					sections.push({ X: 0, Y: 0, Width: modelMaterial.width, Height: modelMaterial.height });
 				} else if (mask !== 0) {
 					const unsignedMask = BigInt(mask >>> 0);
@@ -610,6 +614,7 @@ export async function loadCharacterTables(getFile, dbDefs) {
 						blendMode: layerDef.BlendMode,
 						fileDataId: entry.fileDataId,
 						section,
+						fullRect,
 					});
 				}
 			}
@@ -628,27 +633,61 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			return index;
 		};
 
-		const compositedIndexByType = new Map();
+		// Non-skin composites wait for each submesh's M2 wrap flags before registration.
+		const pendingCompositeByType = new Map();
+		const skinCompositeIndexByType = new Map();
 		for (const [textureType, queue] of layersByType) {
+			const isSkin = isSkinCompositeType(textureType);
+			if (!isSkin && queue.length === 1 && queue[0].fullRect) {
+				replaceableByType.set(textureType, queue[0].fileDataId);
+				continue;
+			}
 			const modelMaterial = layoutMaterials.get(textureType);
-			const decoded = await Promise.all(queue.map(async (item) => ({
-				targetId: item.targetId,
-				layer: item.layer,
-				blendMode: item.blendMode,
-				section: item.section,
-				image: await loadDecodedBlp(item.fileDataId),
-			})));
-			const composited = compositeCharacterTexture(modelMaterial.width, modelMaterial.height, decoded);
-			const idx = registerTexture(`comp:${textureType}`, {
+			const decoded = [];
+			for (const item of queue) {
+				try {
+					decoded.push({
+						targetId: item.targetId,
+						layer: item.layer,
+						blendMode: item.blendMode,
+						section: item.section,
+						fileDataId: item.fileDataId,
+						fullRect: item.fullRect,
+						image: await loadDecodedBlp(item.fileDataId),
+					});
+				} catch (error) {
+					if (isSkin)
+						throw error;
+				}
+			}
+			if (decoded.length === 0)
+				continue;
+			if (!isSkin && decoded.length === 1 && decoded[0].fullRect) {
+				replaceableByType.set(textureType, decoded[0].fileDataId);
+				continue;
+			}
+			const composited = compositeCharacterTexture(
+				modelMaterial.width,
+				modelMaterial.height,
+				decoded,
+				{ transparentBackground: !isSkin },
+			);
+			const entry = {
 				width: composited.width,
 				height: composited.height,
 				rgba: composited.rgba,
-				wrapS: false,
-				wrapT: false,
 				textureType,
-				sourceFileDataIds: queue.map(item => item.fileDataId),
-			});
-			compositedIndexByType.set(textureType, idx);
+				sourceFileDataIds: decoded.map(item => item.fileDataId),
+			};
+			if (isSkin) {
+				skinCompositeIndexByType.set(textureType, registerTexture(`comp:${textureType}`, {
+					...entry,
+					wrapS: false,
+					wrapT: false,
+				}));
+			} else {
+				pendingCompositeByType.set(textureType, entry);
+			}
 		}
 
 		const loadDirectTexture = async (fdid, wrapS, wrapT, textureType) => {
@@ -689,10 +728,17 @@ export async function loadCharacterTables(getFile, dbDefs) {
 				const wrapS = (tex.flags & 1) !== 0;
 				const wrapT = (tex.flags & 2) !== 0;
 				let resolved = -1;
-				if (tex.type === SKIN_TEXTURE_TYPE || tex.type === SKIN_EXTRA_TEXTURE_TYPE) {
-					resolved = compositedIndexByType.get(tex.type)
-						?? compositedIndexByType.get(SKIN_TEXTURE_TYPE)
+				if (isSkinCompositeType(tex.type)) {
+					resolved = skinCompositeIndexByType.get(tex.type)
+						?? skinCompositeIndexByType.get(SKIN_TEXTURE_TYPE)
 						?? -1;
+				} else if (tex.type !== 0 && pendingCompositeByType.has(tex.type)) {
+					const comp = pendingCompositeByType.get(tex.type);
+					resolved = registerTexture(`comp:${tex.type}:${wrapS ? 1 : 0}:${wrapT ? 1 : 0}`, {
+						...comp,
+						wrapS,
+						wrapT,
+					});
 				} else if (tex.type !== 0 && replaceableByType.has(tex.type)) {
 					resolved = await loadDirectTexture(replaceableByType.get(tex.type), wrapS, wrapT, tex.type);
 				} else if (tex.fileDataID > 0) {

@@ -207,4 +207,32 @@ describe('character texture layer compositor', () => {
     expect(px(1)[0]).toBeLessThanOrEqual(101);
     expect(px(2)[0]).toBeGreaterThan(150);
   });
+
+  it('preserves transparent cut-out regions when transparentBackground is enabled', () => {
+    const baseRgba = new Uint8Array([
+      200, 100, 50, 255, // pixel 0: opaque
+      0, 0, 0, 0, // pixel 1: transparent cut-out
+    ]);
+    const out = compositeCharacterTexture(3, 1, [
+      {
+        targetId: 1,
+        layer: 0,
+        blendMode: 1, // Blit base into x in [0, 2); x = 2 stays uncovered.
+        section: { X: 0, Y: 0, Width: 2, Height: 1 },
+        image: { width: 2, height: 1, rgba: baseRgba },
+      },
+      {
+        targetId: 2,
+        layer: 1,
+        blendMode: 4, // Multiply opaque tint across full width must not make cut-out pixels opaque.
+        section: { X: 0, Y: 0, Width: 3, Height: 1 },
+        image: solidImage(3, 1, [128, 128, 128, 255]),
+      },
+    ], { transparentBackground: true });
+
+    const px = (x: number) => Array.from(out.rgba.slice(x * 4, x * 4 + 4));
+    expect(px(0)).toEqual([100, 50, 25, 255]);
+    expect(px(1)[3]).toBe(0);
+    expect(px(2)[3]).toBe(0);
+  });
 });

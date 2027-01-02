@@ -5,7 +5,7 @@ import type { BodyType, Character } from '../core/design';
  * local install or Blizzard's CDN) and the fake provider used by tests and by
  * builds without an install both implement it.
  *
- * Later tickets add Transmog, Mounts and alpha masks.
+ * Later tickets add Transmog and Mounts.
  */
 export interface GameDataProvider {
   /** List playable races and their body types by English name. */
@@ -63,7 +63,7 @@ export interface GameModel {
   skeleton: Bone[];
   animations: AnimationClip[];
   attachments: Attachment[];
-  /** Preview-only textures (top-down RGBA pixels). Never included in print exports. */
+  /** Top-down RGBA textures used by the textured view and alpha cut-out remeshing. Never included in print exports. */
   textures?: GameModelTexture[];
 }
 
@@ -80,13 +80,16 @@ export interface GameModelMesh {
   boneIndices: Uint8Array | Uint16Array;
   /** Four weights per vertex, 0–255, summing to 255. */
   boneWeights: Uint8Array;
-  /** Optional texture coordinates (u, v per vertex) for the textured preview. */
+  /** Optional texture coordinates (u, v per vertex) for the textured view and alpha cut-out masks. */
   uvs?: Float32Array;
-  /** Optional draw groups splitting indices across textures for the textured preview. */
+  /** Optional draw groups splitting indices across textures and marking alpha-tested cut-outs. */
   materialGroups?: GameModelMaterialGroup[];
 }
 
-/** Preview-only RGBA texture decoded from game data or composited from layers. */
+/** Triangle surface subset shared by smoothing, solidification and the textured view. */
+export type SurfaceMesh = Pick<GameModelMesh, 'positions' | 'indices' | 'uvs' | 'materialGroups'>;
+
+/** Top-down RGBA texture decoded from game data or composited from layers. */
 export interface GameModelTexture {
   width: number;
   height: number;
@@ -102,7 +105,7 @@ export interface GameModelTexture {
   sourceFileDataIds?: number[];
 }
 
-/** A contiguous range of triangle indices sharing one preview texture. */
+/** A contiguous range of triangle indices sharing one texture and alpha-cutout mode. */
 export interface GameModelMaterialGroup {
   /** First element in GameModelMesh.indices (multiple of 3). */
   start: number;

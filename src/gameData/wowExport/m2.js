@@ -25,6 +25,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+import { decodeBLP } from './blp.js';
 import { readAFID, readAttachments, readBones, readSequences } from './skel.js';
 
 const CHUNK_MD21 = 0x3132444d;
@@ -69,48 +70,7 @@ function parseM2Chunks(data) {
 	return { model, skinID, textureFileIDs, skeletonFileID, animFileIDs };
 }
 
-// Only the highest-detail skin supplies triangles. Never generate geometry
-// from particle emitters, ribbons, collision boxes or other model chunks.
-export async function loadStaticModel(getFile, fileDataID) {
-	const { model, skinID } = parseM2Chunks(await getFile(fileDataID));
-	const mesh = parseChunk_MD21_vertices(model);
-	const indices = readSkin(await getFile(skinID), mesh.positions.length / 3);
-	const skeleton = records(model, 44, 88, (pos, i) => ({
-		name: 'Bone ' + i,
-		parent: model.readInt16LE(pos + 8),
-		pivot: vector(model, pos + 76)
-	}));
-	const animations = records(model, 28, 64, pos => {
-		const id = model.readUInt16LE(pos);
-		return { id, name: 'Animation ' + id, durationMs: model.readUInt32LE(pos + 4) };
-	});
-	const attachments = records(model, 240, 40, pos => ({
-		id: model.readUInt32LE(pos),
-		bone: model.readUInt16LE(pos + 4),
-		position: vector(model, pos + 8)
-	}));
-	return { meshes: [{ ...mesh, indices }], skeleton, animations, attachments };
-}
-
-/**
- * Load an M2 and its primary skin with submeshes, materials, bones, sequences
- * and attachments for Character assembly. Particle and ribbon emitters are
- * never parsed or returned.
- */
-export async function loadRiggedM2(getFile, fileDataID) {
-	const { model, skinID, textureFileIDs, skeletonFileID, animFileIDs } = parseM2Chunks(await getFile(fileDataID));
-	const flags = model.readUInt32LE(16);
-	const vertices = parseChunk_MD21_vertices(model);
-	const animCount = model.readUInt32LE(28);
-	const animOfs = model.readUInt32LE(32);
-	if (animCount && animOfs + animCount * 64 > model.length)
-		throw new Error('Invalid M2 animation table.');
-	const animations = animCount ? readSequences(model, 0, animCount, animOfs) : [];
-	const boneCount = model.readUInt32LE(44);
-	const boneOfs = model.readUInt32LE(48);
-	if (boneCount && boneOfs + boneCount * 88 > model.length)
-		throw new Error('Invalid M2 bone table.');
-	const bones = boneCount ? readBones(model, 0, boneCount, boneOfs, animations) : [];
+function readTextureMaterials(model, textureFileIDs) {
 	const texCount = model.readUInt32LE(80);
 	const texOfs = model.readUInt32LE(84);
 	if (texCount && texOfs + texCount * 16 > model.length)
@@ -135,6 +95,104 @@ export async function loadRiggedM2(getFile, fileDataID) {
 	const textureCombos = new Uint16Array(comboCount);
 	for (let i = 0; i < comboCount; i++)
 		textureCombos[i] = model.readUInt16LE(comboOfs + i * 2);
+	return { textures, materials, textureCombos };
+}
+
+// Only the highest-detail skin supplies triangles. Never generate geometry
+// from particle emitters, ribbons, collision boxes or other model chunks.
+/**
+ * @param {(fdid: number) => Promise<Buffer>} getFile
+ * @param {number} fileDataID
+ * @returns {Promise<import('../provider').GameModel>}
+ */
+export async function loadStaticModel(getFile, fileDataID) {
+	const { model, skinID, textureFileIDs } = parseM2Chunks(await getFile(fileDataID));
+	const mesh = parseChunk_MD21_vertices(model);
+	const { textures: m2Textures, materials, textureCombos } = readTextureMaterials(model, textureFileIDs);
+	const { indices, subMeshes } = readSkinDetailed(await getFile(skinID), mesh.positions.length / 3, materials);
+	const textures = [];
+	const textureIndexByKey = new Map();
+	const materialGroups = [];
+	for (const sub of subMeshes) {
+		if (!sub.alphaTest || !sub.triangleCount || sub.textureComboIndex < 0)
+			continue;
+		const texIndex = textureCombos[sub.textureComboIndex];
+		const tex = texIndex !== undefined ? m2Textures[texIndex] : undefined;
+		if (!tex || !tex.fileDataID)
+			continue;
+		const wrapS = (tex.flags & 1) !== 0;
+		const wrapT = (tex.flags & 2) !== 0;
+		const key = `${tex.fileDataID}:${wrapS ? 1 : 0}:${wrapT ? 1 : 0}`;
+		let paletteIndex = textureIndexByKey.get(key);
+		if (paletteIndex === undefined) {
+			try {
+				const img = decodeBLP(await getFile(tex.fileDataID));
+				paletteIndex = textures.length;
+				textures.push({
+					width: img.width,
+					height: img.height,
+					rgba: img.rgba,
+					wrapS,
+					wrapT,
+					textureType: tex.type,
+					sourceFileDataIds: [tex.fileDataID],
+				});
+				textureIndexByKey.set(key, paletteIndex);
+			} catch {
+				textureIndexByKey.set(key, -1);
+				paletteIndex = -1;
+			}
+		}
+		if (paletteIndex >= 0) {
+			materialGroups.push({
+				start: sub.triangleStart,
+				count: sub.triangleCount,
+				textureIndex: paletteIndex,
+				alphaTest: true,
+				twoSided: Boolean(sub.twoSided),
+			});
+		}
+	}
+	const skeleton = records(model, 44, 88, (pos, i) => ({
+		name: 'Bone ' + i,
+		parent: model.readInt16LE(pos + 8),
+		pivot: vector(model, pos + 76)
+	}));
+	const animations = records(model, 28, 64, pos => {
+		const id = model.readUInt16LE(pos);
+		return { id, name: 'Animation ' + id, durationMs: model.readUInt32LE(pos + 4) };
+	});
+	const attachments = records(model, 240, 40, pos => ({
+		id: model.readUInt32LE(pos),
+		bone: model.readUInt16LE(pos + 4),
+		position: vector(model, pos + 8)
+	}));
+	const staticMesh = materialGroups.length > 0 ? { ...mesh, indices, materialGroups } : { ...mesh, indices };
+	return textures.length > 0
+		? { meshes: [staticMesh], skeleton, animations, attachments, textures }
+		: { meshes: [staticMesh], skeleton, animations, attachments };
+}
+
+/**
+ * Load an M2 and its primary skin with submeshes, materials, bones, sequences
+ * and attachments for Character assembly. Particle and ribbon emitters are
+ * never parsed or returned.
+ */
+export async function loadRiggedM2(getFile, fileDataID) {
+	const { model, skinID, textureFileIDs, skeletonFileID, animFileIDs } = parseM2Chunks(await getFile(fileDataID));
+	const flags = model.readUInt32LE(16);
+	const vertices = parseChunk_MD21_vertices(model);
+	const animCount = model.readUInt32LE(28);
+	const animOfs = model.readUInt32LE(32);
+	if (animCount && animOfs + animCount * 64 > model.length)
+		throw new Error('Invalid M2 animation table.');
+	const animations = animCount ? readSequences(model, 0, animCount, animOfs) : [];
+	const boneCount = model.readUInt32LE(44);
+	const boneOfs = model.readUInt32LE(48);
+	if (boneCount && boneOfs + boneCount * 88 > model.length)
+		throw new Error('Invalid M2 bone table.');
+	const bones = boneCount ? readBones(model, 0, boneCount, boneOfs, animations) : [];
+	const { textures, materials, textureCombos } = readTextureMaterials(model, textureFileIDs);
 	const attCount = model.readUInt32LE(240);
 	const attOfs = model.readUInt32LE(244);
 	if (attCount && attOfs + attCount * 40 > model.length)
