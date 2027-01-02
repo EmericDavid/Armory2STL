@@ -7,7 +7,13 @@ import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold, partCount } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify } from '../geometry/solidify';
-import type { GameDataProvider } from '../gameData/provider';
+import type { GameDataProvider, GameModel, GameModelMesh, GameModelTexture } from '../gameData/provider';
+
+/** Preview-only geometry and RGBA textures for the textured view. Never exported. */
+export interface TexturedCharacter {
+  meshes: Array<Pick<GameModelMesh, 'positions' | 'indices' | 'uvs' | 'materialGroups'>>;
+  textures: GameModelTexture[];
+}
 
 export interface PreviewPieces extends PrintPieces {
   suggested: BaseSize;
@@ -16,6 +22,20 @@ export interface PreviewPieces extends PrintPieces {
 export interface BuiltPieces extends PreviewPieces {
   /** Reuse the opening when only the Base changes, without remeshing the Figure. */
   socket: SimplePolygon;
+  /** Preview-only Character meshes and composited textures for the textured view. */
+  texturedCharacter: TexturedCharacter;
+}
+
+function toTexturedCharacter(gameModel: GameModel): TexturedCharacter {
+  return {
+    meshes: gameModel.meshes.map(({ positions, indices, uvs, materialGroups }) => ({
+      positions,
+      indices,
+      ...(uvs ? { uvs } : {}),
+      ...(materialGroups ? { materialGroups } : {}),
+    })),
+    textures: gameModel.textures ?? [],
+  };
 }
 
 export interface BaseBuild extends Pick<Design, 'printScale' | 'remesh'>, Pick<Design['base'], 'props' | 'nameOnPlate'> {
@@ -58,7 +78,7 @@ export async function buildPieces(
   const sizeId = design.base.sizeId ?? suggested.id;
   onStage?.('base');
   const base = await buildBase({ ...design.base, sizeId, printScale, remesh, socket }, gameData);
-  return { base, figure: figureSolid, socket, suggested };
+  return { base, figure: figureSolid, socket, suggested, texturedCharacter: toTexturedCharacter(gameModel) };
 }
 
 export async function buildBase(

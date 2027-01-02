@@ -10,6 +10,7 @@ import { nameOnPlateEditor } from './nameOnPlateEditor';
 import { printScaleEditor } from './printScaleEditor';
 import { propEditor } from './propEditor';
 import { remeshEditor } from './remeshEditor';
+import { createTexturedPreview, resizeViewport, toFacetedMesh } from './texturedPreview';
 
 declare global {
   interface Window {
@@ -17,7 +18,8 @@ declare global {
   }
 }
 
-const view = document.getElementById('view')!;
+const texturedView = document.getElementById('textured-view')!;
+const printView = document.getElementById('print-view')!;
 const openButton = document.getElementById('open-design') as HTMLButtonElement;
 const saveButton = document.getElementById('save-design') as HTMLButtonElement;
 const exportButton = document.getElementById('export') as HTMLButtonElement;
@@ -26,7 +28,7 @@ const status = document.getElementById('status')!;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
-view.appendChild(renderer.domElement);
+printView.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2b2b2e);
@@ -43,22 +45,13 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0, 25);
 controls.update();
 
+const textured = createTexturedPreview(texturedView, camera, controls);
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 const grey = new THREE.MeshStandardMaterial({ color: 0x9c9c9c, roughness: 0.75, metalness: 0 });
-
-function toMesh(solid: Solid): THREE.Mesh {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(solid.positions, 3));
-  geometry.setIndex(new THREE.BufferAttribute(solid.indices, 1));
-  // Faceted shading: the grey view shows the surface that will print.
-  const faceted = geometry.toNonIndexed();
-  faceted.computeVertexNormals();
-  geometry.dispose();
-  return new THREE.Mesh(faceted, grey);
-}
 
 const preview: Partial<Record<keyof PrintPieces, THREE.Mesh>> = {};
 
@@ -68,25 +61,35 @@ function showPiece(name: keyof PrintPieces, solid: Solid): void {
     scene.remove(previous);
     previous.geometry.dispose();
   }
-  const mesh = toMesh(solid);
+  const mesh = toFacetedMesh(solid, grey);
   preview[name] = mesh;
   scene.add(mesh);
 }
 
 let lastPieces: PrintPieces | undefined;
+
 function updateBase(base: Solid): void {
   showPiece('base', base);
+  textured.showBase(base);
   if (lastPieces) {
     lastPieces = { base, figure: lastPieces.figure };
     scaleEditor.showReadouts(lastPieces);
   }
 }
 
-const character = characterEditor(runAction, (pieces) => showPieces(pieces));
-const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces));
+const character = characterEditor(
+  runAction,
+  (pieces) => showPieces(pieces),
+  (texturedCharacter) => textured.showCharacter(texturedCharacter),
+);
+const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces), (scale) => {
+  textured.setPrintScale(scale);
+});
 const baseEditor = baseSizeEditor(runAction, updateBase);
 const plate = nameOnPlateEditor(runAction, updateBase);
-const figure = figureEditor(runAction, showPieces);
+const figure = figureEditor(runAction, showPieces, (placement) => {
+  textured.setPlacement(placement);
+});
 const surface = remeshEditor(runAction, showPieces);
 const editor = propEditor(scene, controls, runAction, updateBase);
 
@@ -94,12 +97,16 @@ function showPieces(pieces: PreviewPieces): void {
   lastPieces = pieces;
   showPiece('base', pieces.base);
   showPiece('figure', pieces.figure);
+  textured.showBase(pieces.base);
   scaleEditor.showReadouts(pieces);
   baseEditor.showFigure(pieces.figure, pieces.suggested);
 }
 
 function showDesignPreview(state: Preview): void {
   showPieces(state.pieces);
+  textured.showCharacter(state.texturedCharacter);
+  textured.setPrintScale(state.printScale);
+  textured.setPlacement(state.placement);
   character.show(state.character, state.customizations);
   scaleEditor.showPrintScale(state.printScale);
   baseEditor.showBaseSize(state.baseSizeId);
@@ -110,14 +117,15 @@ function showDesignPreview(state: Preview): void {
 }
 
 function resize(): void {
-  const { clientWidth: width, clientHeight: height } = view;
-  renderer.setSize(width, height);
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
+  resizeViewport(printView, renderer, camera);
+  textured.resize();
 }
 window.addEventListener('resize', resize);
 resize();
-renderer.setAnimationLoop(() => renderer.render(scene, camera));
+renderer.setAnimationLoop(() => {
+  textured.render();
+  renderer.render(scene, camera);
+});
 
 function setBusy(busy: boolean): void {
   editor.setBusy(busy);

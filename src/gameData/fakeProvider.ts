@@ -2,7 +2,7 @@ import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { HUMAN_MALE_HEIGHT_YARDS } from '../core/printScale';
 import { loadManifold, positionsOf } from '../geometry/manifold';
 import type {
-  Attachment, Bone, CustomizationOption, GameDataProvider, GameModel, GameModelMesh, PlayableRace, Vec3,
+  Attachment, Bone, CustomizationOption, GameDataProvider, GameModel, GameModelMesh, GameModelTexture, PlayableRace, Vec3,
 } from './provider';
 
 const SYNTHETIC_RACES: PlayableRace[] = [
@@ -142,43 +142,43 @@ function buildHumanoid(wasm: ManifoldToplevel, activeChoices: Set<number>): Game
     placed(Manifold.cube([max[0] - min[0], max[1] - min[1], max[2] - min[2]]), min);
 
   const headTop = HUMAN_MALE_HEIGHT_YARDS;
-  const parts: Array<[Manifold, string]> = [
-    [box([0.05, -0.2, 0], [0.19, 0.1, 0.08]), 'LegL'], // left foot
-    [box([-0.19, -0.2, 0], [-0.05, 0.1, 0.08]), 'LegR'], // right foot
-    [capsule([0.12, 0, 0.12], [0.12, 0, 0.92], 0.09), 'LegL'],
-    [capsule([-0.12, 0, 0.12], [-0.12, 0, 0.92], 0.09), 'LegR'],
-    [box([-0.21, -0.12, 0.9], [0.21, 0.12, 1.1]), 'Waist'], // pelvis
-    [box([-0.25, -0.14, 1.05], [0.25, 0.14, 1.6]), 'Spine'], // torso
-    [capsule([0, 0, 1.55], [0, 0, 1.75], 0.06), 'Head'], // neck
-    [capsule([0, 0, 1.8], [0, 0, headTop - 0.15], 0.15), 'Head'],
-    [capsule([0.3, 0, 1.55], [0.36, 0, 0.98], 0.07), 'ArmL'],
-    [capsule([-0.3, 0, 1.55], [-0.36, 0, 0.98], 0.07), 'ArmR'],
+  const parts: Array<{ shape: Manifold; boneName: string; textureIndex: number }> = [
+    { shape: box([0.05, -0.2, 0], [0.19, 0.1, 0.08]), boneName: 'LegL', textureIndex: 0 }, // left foot
+    { shape: box([-0.19, -0.2, 0], [-0.05, 0.1, 0.08]), boneName: 'LegR', textureIndex: 0 }, // right foot
+    { shape: capsule([0.12, 0, 0.12], [0.12, 0, 0.92], 0.09), boneName: 'LegL', textureIndex: 0 },
+    { shape: capsule([-0.12, 0, 0.12], [-0.12, 0, 0.92], 0.09), boneName: 'LegR', textureIndex: 0 },
+    { shape: box([-0.21, -0.12, 0.9], [0.21, 0.12, 1.1]), boneName: 'Waist', textureIndex: 0 }, // pelvis
+    { shape: box([-0.25, -0.14, 1.05], [0.25, 0.14, 1.6]), boneName: 'Spine', textureIndex: 0 }, // torso
+    { shape: capsule([0, 0, 1.55], [0, 0, 1.75], 0.06), boneName: 'Head', textureIndex: 0 }, // neck
+    { shape: capsule([0, 0, 1.8], [0, 0, headTop - 0.15], 0.15), boneName: 'Head', textureIndex: 0 },
+    { shape: capsule([0.3, 0, 1.55], [0.36, 0, 0.98], 0.07), boneName: 'ArmL', textureIndex: 0 },
+    { shape: capsule([-0.3, 0, 1.55], [-0.36, 0, 0.98], 0.07), boneName: 'ArmR', textureIndex: 0 },
   ];
 
   if (activeChoices.has(1002)) {
     // Hair crest rising cleanly out of the top of the head.
-    parts.push([capsule([0, -0.02, headTop - 0.08], [0, 0.08, headTop + 0.14], 0.06), 'Head']);
+    parts.push({ shape: capsule([0, -0.02, headTop - 0.08], [0, 0.08, headTop + 0.14], 0.06), boneName: 'Head', textureIndex: 1 });
   }
   if (activeChoices.has(1012)) {
     // Curved horns emerging from both temples.
-    parts.push([capsule([0.1, -0.02, headTop - 0.12], [0.3, -0.08, headTop + 0.04], 0.04), 'Head']);
-    parts.push([capsule([-0.1, -0.02, headTop - 0.12], [-0.3, -0.08, headTop + 0.04], 0.04), 'Head']);
+    parts.push({ shape: capsule([0.1, -0.02, headTop - 0.12], [0.3, -0.08, headTop + 0.04], 0.04), boneName: 'Head', textureIndex: 2 });
+    parts.push({ shape: capsule([-0.1, -0.02, headTop - 0.12], [-0.3, -0.08, headTop + 0.04], 0.04), boneName: 'Head', textureIndex: 2 });
   }
 
-  const meshes = parts.map(([part, boneName]) => {
+  const meshes = parts.map(({ shape, boneName, textureIndex }) => {
     try {
-      const mesh = part.getMesh();
-      return rigidPart(positionsOf(mesh), mesh.triVerts, bone(boneName));
+      const mesh = shape.getMesh();
+      return texturedPart(positionsOf(mesh), mesh.triVerts, bone(boneName), textureIndex);
     } finally {
-      part.delete();
+      shape.delete();
     }
   });
 
-  meshes.push(shoulderGuard(1), shoulderGuard(-1));
-  // A zero-thickness cape, sloping out from inside the back of the torso.
-  meshes.push(rigidPart([
-    -0.22, 0.11, 1.55, 0.22, 0.11, 1.55, 0.28, 0.36, 0.52, -0.28, 0.36, 0.52,
-  ], [0, 1, 2, 0, 2, 3], bone('Spine')));
+  meshes.push(
+    texturedShoulder(1, 3),
+    texturedShoulder(-1, 3),
+    texturedCape(bone('Spine'), 3),
+  );
 
   return {
     meshes,
@@ -189,11 +189,58 @@ function buildHumanoid(wasm: ManifoldToplevel, activeChoices: Set<number>): Game
       { id: 91, name: 'Mount', durationMs: 2000 },
     ],
     attachments: ATTACHMENTS,
+    textures: syntheticTextures(),
   };
 }
 
+function syntheticTextures(): GameModelTexture[] {
+  const solid = (r: number, g: number, b: number, textureType: number): GameModelTexture => {
+    const rgba = new Uint8Array(4 * 4 * 4);
+    for (let i = 0; i < rgba.length; i += 4) {
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+    return { width: 4, height: 4, rgba, wrapS: false, wrapT: false, textureType };
+  };
+  // Simple banded body skin texture so the synthetic preview is clearly textured.
+  const skin = new Uint8Array(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const idx = (y * 16 + x) * 4;
+      const v = 1 - y / 15;
+      const band = v > 0.78 ? [214, 174, 138] : v > 0.45 ? [72, 108, 168] : [66, 56, 48];
+      skin[idx] = band[0]!;
+      skin[idx + 1] = band[1]!;
+      skin[idx + 2] = band[2]!;
+      skin[idx + 3] = 255;
+    }
+  }
+  return [
+    { width: 16, height: 16, rgba: skin, wrapS: false, wrapT: false, textureType: 1 },
+    solid(96, 68, 42, 6), // hair crest
+    solid(198, 186, 152, 0), // horns
+    solid(118, 46, 46, 2), // shoulders and cape
+  ];
+}
+
+function texturedPart(
+  positions: ArrayLike<number>, indices: ArrayLike<number>, boneIndex: number, textureIndex: number,
+): GameModelMesh {
+  const mesh = rigidPart(positions, indices, boneIndex);
+  const count = mesh.positions.length / 3;
+  const uvs = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    const x = mesh.positions[i * 3]!;
+    const z = mesh.positions[i * 3 + 2]!;
+    uvs[i * 2] = Math.min(1, Math.max(0, x + 0.5));
+    uvs[i * 2 + 1] = Math.min(1, Math.max(0, 1 - z / HUMAN_MALE_HEIGHT_YARDS));
+  }
+  mesh.uvs = uvs;
+  mesh.materialGroups = [{ start: 0, count: mesh.indices.length, textureIndex, alphaTest: false }];
+  return mesh;
+}
+
 /** Bent armour with an open underside and an outer lip. */
-function shoulderGuard(side: 1 | -1): GameModelMesh {
+function texturedShoulder(side: 1 | -1, textureIndex: number): GameModelMesh {
   const positions = [
     side * 0.2, -0.12, 1.58, side * 0.2, 0.12, 1.58,
     side * 0.34, -0.16, 1.68, side * 0.34, 0.16, 1.68,
@@ -202,7 +249,14 @@ function shoulderGuard(side: 1 | -1): GameModelMesh {
   ];
   const indices = [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 6, 5, 5, 6, 7];
   if (side === -1) indices.reverse();
-  return rigidPart(positions, indices, bone(side === 1 ? 'ArmL' : 'ArmR'));
+  return texturedPart(positions, indices, bone(side === 1 ? 'ArmL' : 'ArmR'), textureIndex);
+}
+
+/** A zero-thickness cape, sloping out from inside the back of the torso. */
+function texturedCape(boneIndex: number, textureIndex: number): GameModelMesh {
+  return texturedPart([
+    -0.22, 0.11, 1.55, 0.22, 0.11, 1.55, 0.28, 0.36, 0.52, -0.28, 0.36, 0.52,
+  ], [0, 1, 2, 0, 2, 3], boneIndex, textureIndex);
 }
 
 /** Bind a synthetic part to one bone, defaulting to the root for standalone fixtures. */

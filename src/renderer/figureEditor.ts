@@ -2,7 +2,11 @@ import { MAX_CLEARANCE_MM, type Placement } from '../core/design';
 import type { PreviewPieces } from '../core/buildPieces';
 import type { RunAction } from './propPicker';
 
-export function figureEditor(run: RunAction, showPieces: (pieces: PreviewPieces) => void) {
+export function figureEditor(
+  run: RunAction,
+  showPieces: (pieces: PreviewPieces) => void,
+  onPlacementChange: (placement: Placement) => void,
+) {
   const form = document.querySelector<HTMLFormElement>('#figure-placement')!;
   const x = document.querySelector<HTMLInputElement>('#figure-x')!;
   const y = document.querySelector<HTMLInputElement>('#figure-y')!;
@@ -34,6 +38,7 @@ export function figureEditor(run: RunAction, showPieces: (pieces: PreviewPieces)
         try {
           showPieces(await window.armory2stl.setFigure(placement, clearanceMm));
           show(placement, clearanceMm);
+          onPlacementChange(placement);
         } catch (error) {
           show(current, currentClearance);
           throw error;

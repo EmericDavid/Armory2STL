@@ -5,7 +5,7 @@ import type { BodyType, Character } from '../core/design';
  * local install or Blizzard's CDN) and the fake provider used by tests and by
  * builds without an install both implement it.
  *
- * Later tickets add Transmog, Mounts, preview textures and alpha masks.
+ * Later tickets add Transmog, Mounts and alpha masks.
  */
 export interface GameDataProvider {
   /** List playable races and their body types by English name. */
@@ -63,6 +63,8 @@ export interface GameModel {
   skeleton: Bone[];
   animations: AnimationClip[];
   attachments: Attachment[];
+  /** Preview-only textures (top-down RGBA pixels). Never included in print exports. */
+  textures?: GameModelTexture[];
 }
 
 /**
@@ -78,6 +80,40 @@ export interface GameModelMesh {
   boneIndices: Uint8Array | Uint16Array;
   /** Four weights per vertex, 0–255, summing to 255. */
   boneWeights: Uint8Array;
+  /** Optional texture coordinates (u, v per vertex) for the textured preview. */
+  uvs?: Float32Array;
+  /** Optional draw groups splitting indices across textures for the textured preview. */
+  materialGroups?: GameModelMaterialGroup[];
+}
+
+/** Preview-only RGBA texture decoded from game data or composited from layers. */
+export interface GameModelTexture {
+  width: number;
+  height: number;
+  /** Row-major top-down RGBA bytes (width * height * 4). */
+  rgba: Uint8Array;
+  /** Horizontal wrap: true = Repeat, false = ClampToEdge. */
+  wrapS: boolean;
+  /** Vertical wrap: true = Repeat, false = ClampToEdge. */
+  wrapT: boolean;
+  /** M2 replaceable texture type (e.g. 1 = body skin, 6 = hair, 8 = skin extra). */
+  textureType?: number;
+  /** Source FileDataIDs composited into this texture. */
+  sourceFileDataIds?: number[];
+}
+
+/** A contiguous range of triangle indices sharing one preview texture. */
+export interface GameModelMaterialGroup {
+  /** First element in GameModelMesh.indices (multiple of 3). */
+  start: number;
+  /** Number of elements in this group (multiple of 3). */
+  count: number;
+  /** Index into GameModel.textures. */
+  textureIndex: number;
+  /** True for alpha-keyed submeshes (blendingMode 1). */
+  alphaTest: boolean;
+  /** True for two-sided M2 materials (flags & 0x04). */
+  twoSided?: boolean;
 }
 
 export interface Bone {

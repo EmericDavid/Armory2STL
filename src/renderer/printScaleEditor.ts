@@ -13,7 +13,11 @@ function formatMm(value: number): string {
   return `${value.toFixed(1)} mm`;
 }
 
-export function printScaleEditor(run: RunAction, showPieces: (pieces: PreviewPieces) => void) {
+export function printScaleEditor(
+  run: RunAction,
+  showPieces: (pieces: PreviewPieces) => void,
+  onScaleChange: (printScale: number) => void,
+) {
   const figureReadout = document.getElementById('figure-height')!;
   const baseReadout = document.getElementById('base-size')!;
   const presetsContainer = document.getElementById('scale-presets')!;
@@ -76,6 +80,7 @@ export function printScaleEditor(run: RunAction, showPieces: (pieces: PreviewPie
         const pieces = await window.armory2stl.setPrintScale(printScale);
         showPieces(pieces);
         showPrintScale(printScale);
+        onScaleChange(printScale);
         return '';
       } catch (error) {
         if (currentScale > 0) showPrintScale(currentScale);

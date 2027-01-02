@@ -83,6 +83,7 @@ function createWindow(): BrowserWindow {
 function preview(next: Design, built: BuiltPieces, customizations: CustomizationOption[]) {
   return {
     pieces: acceptPieces(next, built),
+    texturedCharacter: built.texturedCharacter,
     character: next.character,
     customizations,
     baseSizeId: next.base.sizeId,
@@ -150,7 +151,7 @@ ipcMain.handle(IPC.setCharacter, async (_event, value: unknown): ReturnType<Armo
     runGeometry('buildPieces', next),
     customizationsFor(character),
   ]);
-  return { pieces: acceptPieces(next, built), character, customizations };
+  return { pieces: acceptPieces(next, built), texturedCharacter: built.texturedCharacter, character, customizations };
 });
 
 ipcMain.handle(IPC.searchProps, (_event, query: string, start: number): ReturnType<Armory2StlApi['searchProps']> =>

@@ -70,6 +70,73 @@ describe.skipIf(!install)('local retail game data', () => {
     }
   });
 
+  it('composites a body texture with no missing layers for every playable race and body type and updates on skin/face/marking changes', { timeout: 240_000 }, async () => {
+    const races = await gameData.listRaces();
+    for (const race of races) {
+      for (const body of race.bodyTypes) {
+        const label = `${race.name} ${body.name}`;
+        const character = await gameData.assembleCharacter({ raceId: race.id, bodyType: body.id, choices: [] });
+        const textures = character.textures ?? [];
+        const bodyTex = textures.find(t => t.textureType === 1);
+        expect(bodyTex, `${label} body texture`).toBeDefined();
+        expect(bodyTex!.width, `${label} width`).toBeGreaterThan(0);
+        expect(bodyTex!.height, `${label} height`).toBeGreaterThan(0);
+        expect(bodyTex!.rgba.length, `${label} rgba bytes`).toBe(bodyTex!.width * bodyTex!.height * 4);
+        expect(bodyTex!.sourceFileDataIds?.length ?? 0, `${label} source layers`).toBeGreaterThan(0);
+
+        // Verify the body texture was actually painted from layers (not all neutral grey 128).
+        let nonNeutral = 0;
+        for (let i = 0; i < bodyTex!.rgba.length; i += 4) {
+          if (bodyTex!.rgba[i] !== 128 || bodyTex!.rgba[i + 1] !== 128 || bodyTex!.rgba[i + 2] !== 128) {
+            nonNeutral++;
+            if (nonNeutral >= 100) break;
+          }
+        }
+        expect(nonNeutral, `${label} painted body pixels`).toBeGreaterThanOrEqual(100);
+
+        let coveredGroups = 0;
+        for (const mesh of character.meshes) {
+          if (mesh.materialGroups?.length) {
+            expect(mesh.uvs?.length, `${label} uvs`).toBe((mesh.positions.length / 3) * 2);
+            for (const group of mesh.materialGroups) {
+              expect(group.textureIndex, `${label} textureIndex`).toBeGreaterThanOrEqual(0);
+              expect(group.textureIndex, `${label} textureIndex bounds`).toBeLessThan(textures.length);
+              expect(group.start + group.count, `${label} group range`).toBeLessThanOrEqual(mesh.indices.length);
+              coveredGroups++;
+            }
+          }
+        }
+        expect(coveredGroups, `${label} material groups`).toBeGreaterThan(0);
+      }
+    }
+
+    // Verify skin color, face and tattoo/marking choices change the composited body texture.
+    const bodyOf = (gameModel: Awaited<ReturnType<typeof gameData.assembleCharacter>>) =>
+      gameModel.textures!.find(t => t.textureType === 1)!;
+    const samePixels = (a: Uint8Array, b: Uint8Array) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
+
+    const humanOptions = await gameData.listCustomizations(1, 0);
+    const skin = humanOptions.find(opt => opt.name === 'Skin Color')!;
+    const face = humanOptions.find(opt => opt.name === 'Face')!;
+    const baseHuman = await gameData.assembleCharacter({ raceId: 1, bodyType: 0, choices: [] });
+    const otherSkin = await gameData.assembleCharacter({ raceId: 1, bodyType: 0, choices: [skin.choices[1]!.id] });
+    const otherFace = await gameData.assembleCharacter({ raceId: 1, bodyType: 0, choices: [face.choices[1]!.id] });
+    expect(samePixels(bodyOf(baseHuman).rgba, bodyOf(otherSkin).rgba)).toBe(false);
+    expect(samePixels(bodyOf(baseHuman).rgba, bodyOf(otherFace).rgba)).toBe(false);
+
+    const nelfOptions = await gameData.listCustomizations(4, 1);
+    const markings = nelfOptions.find(opt => opt.name === 'Markings')!;
+    const markingsColor = nelfOptions.find(opt => opt.name === 'Markings Color')!;
+    const plainNelf = await gameData.assembleCharacter({
+      raceId: 4, bodyType: 1, choices: [markings.choices[0]!.id, markingsColor.choices[0]!.id],
+    });
+    const markedNelf = await gameData.assembleCharacter({
+      raceId: 4, bodyType: 1, choices: [markings.choices[1]!.id, markingsColor.choices[1]!.id],
+    });
+    expect(samePixels(bodyOf(plainNelf).rgba, bodyOf(markedNelf).rgba)).toBe(false);
+  });
+
   it('changes Character geometry for hair, beard, horns, ears, posture and skinned upgrades and exports a watertight standing Figure', { timeout: 90_000 }, async () => {
     const triCount = (gameModel: Awaited<ReturnType<typeof gameData.assembleCharacter>>) =>
       gameModel.meshes.reduce((n, part) => n + part.indices.length / 3, 0);

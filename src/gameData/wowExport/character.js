@@ -28,6 +28,8 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+import { decodeBLP } from './blp.js';
+import { compositeCharacterTexture, SKIN_EXTRA_TEXTURE_TYPE, SKIN_TEXTURE_TYPE } from './charTexture.js';
 import { loadRiggedM2 } from './m2.js';
 import { boneName, buildBoneRemap, evaluateStandFrame0, loadSkeleton, skinVertices } from './skel.js';
 import { readWDC, readWDCHeader } from './wdc.js';
@@ -51,8 +53,9 @@ function faceFront([x, y, z]) {
 /**
  * Compact visible printable submeshes into a single indexed GameModelMesh,
  * omitting unused vertices so downstream remeshing only touches active geometry.
+ * Groups submeshes by resolved preview texture when texture lookup is provided.
  */
-function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible) {
+function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible, resolveSubmeshTexture) {
 	const { indices: skinIndices, subMeshes } = m2.skin;
 	const chosenSubmeshes = [];
 	let triIndexCount = 0;
@@ -71,9 +74,11 @@ function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible) {
 	const remap = new Int32Array(vertexCount).fill(-1);
 	const outIndices = new Uint32Array(triIndexCount);
 	const usedVertices = [];
+	const materialGroups = [];
 	let cursor = 0;
 
 	for (const sub of chosenSubmeshes) {
+		const start = cursor;
 		const end = sub.triangleStart + sub.triangleCount;
 		for (let t = sub.triangleStart; t < end; t++) {
 			const v = skinIndices[t];
@@ -85,12 +90,26 @@ function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible) {
 			}
 			outIndices[cursor++] = mapped;
 		}
+		if (resolveSubmeshTexture) {
+			const textureIndex = resolveSubmeshTexture(sub);
+			if (textureIndex >= 0) {
+				const alphaTest = Boolean(sub.alphaTest);
+				const twoSided = Boolean(sub.twoSided);
+				const prev = materialGroups[materialGroups.length - 1];
+				if (prev && prev.textureIndex === textureIndex && prev.alphaTest === alphaTest && prev.twoSided === twoSided) {
+					prev.count += sub.triangleCount;
+				} else {
+					materialGroups.push({ start, count: sub.triangleCount, textureIndex, alphaTest, twoSided });
+				}
+			}
+		}
 	}
 
 	const count = usedVertices.length;
 	const positions = new Float32Array(count * 3);
 	const outBoneIndices = boneIndices instanceof Uint16Array ? new Uint16Array(count * 4) : new Uint8Array(count * 4);
 	const outBoneWeights = new Uint8Array(count * 4);
+	const uvs = m2.uvs ? new Float32Array(count * 2) : undefined;
 
 	for (let i = 0; i < count; i++) {
 		const src = usedVertices[i];
@@ -106,9 +125,19 @@ function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible) {
 			outBoneIndices[db + j] = boneIndices[sb + j];
 			outBoneWeights[db + j] = m2.boneWeights[sb + j];
 		}
+
+		if (uvs) {
+			uvs[i * 2] = m2.uvs[src * 2];
+			uvs[i * 2 + 1] = m2.uvs[src * 2 + 1];
+		}
 	}
 
-	return { positions, indices: outIndices, boneIndices: outBoneIndices, boneWeights: outBoneWeights };
+	const mesh = { positions, indices: outIndices, boneIndices: outBoneIndices, boneWeights: outBoneWeights };
+	if (uvs)
+		mesh.uvs = uvs;
+	if (materialGroups.length > 0)
+		mesh.materialGroups = materialGroups;
+	return mesh;
 }
 
 /**
@@ -146,6 +175,11 @@ export async function loadCharacterTables(getFile, dbDefs) {
 		custGeosets,
 		custSkinnedModels,
 		custCondModels,
+		custMaterials,
+		modelMaterials,
+		textureSections,
+		modelTextureLayers,
+		textureFileData,
 	] = await Promise.all([
 		readTable('ChrRaces'),
 		readTable('ChrRaceXChrModel'),
@@ -158,7 +192,71 @@ export async function loadCharacterTables(getFile, dbDefs) {
 		readTable('ChrCustomizationGeoset'),
 		readTable('ChrCustomizationSkinnedModel'),
 		readTable('ChrCustomizationCondModel'),
+		readTable('ChrCustomizationMaterial'),
+		readTable('ChrModelMaterial'),
+		readTable('CharComponentTextureSections'),
+		readTable('ChrModelTextureLayer'),
+		readTable('TextureFileData'),
 	]);
+
+	// TextureFileData: MaterialResourcesID -> diffuse FileDataID (UsageType 0)
+	const textureFileDataMap = new Map();
+	for (const row of textureFileData.values()) {
+		if (row.UsageType === 0 && row.FileDataID > 0)
+			textureFileDataMap.set(row.MaterialResourcesID, row.FileDataID);
+	}
+
+	// ChrModelMaterial: layoutId -> Map<textureType, { textureType, width, height }>
+	const modelMaterialByLayout = new Map();
+	for (const row of modelMaterials.values()) {
+		let map = modelMaterialByLayout.get(row.CharComponentTextureLayoutsID);
+		if (!map) {
+			map = new Map();
+			modelMaterialByLayout.set(row.CharComponentTextureLayoutsID, map);
+		}
+		map.set(row.TextureType, {
+			textureType: row.TextureType,
+			width: row.Width,
+			height: row.Height,
+		});
+	}
+
+	// CharComponentTextureSections: layoutId -> Section[]
+	const sectionsByLayout = new Map();
+	for (const row of textureSections.values()) {
+		let list = sectionsByLayout.get(row.CharComponentTextureLayoutID);
+		if (!list) {
+			list = [];
+			sectionsByLayout.set(row.CharComponentTextureLayoutID, list);
+		}
+		list.push({
+			SectionType: row.SectionType,
+			X: row.X,
+			Y: row.Y,
+			Width: row.Width,
+			Height: row.Height,
+		});
+	}
+
+	// ChrModelTextureLayer: `${layoutId}-${targetId}` -> layer definition
+	const textureLayerByKey = new Map();
+	for (const row of modelTextureLayers.values()) {
+		const targets = Array.isArray(row.ChrModelTextureTargetID)
+			? row.ChrModelTextureTargetID
+			: [row.ChrModelTextureTargetID];
+		const entry = {
+			TextureType: row.TextureType,
+			Layer: row.Layer ?? 0,
+			BlendMode: row.BlendMode ?? 0,
+			TextureSectionTypeBitMask: row.TextureSectionTypeBitMask,
+		};
+		for (const targetId of targets) {
+			if (!targetId) continue;
+			const key = `${row.CharComponentTextureLayoutsID}-${targetId}`;
+			if (!textureLayerByKey.has(key))
+				textureLayerByKey.set(key, entry);
+		}
+	}
 
 	// CreatureModelData -> FileDataID, CreatureDisplayInfo -> FileDataID
 	const modelDataToFdid = new Map();
@@ -173,12 +271,30 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			displayToFdid.set(id, fdid);
 	}
 
-	// ChrModel -> FileDataID
+	// ChrModel -> FileDataID and texture layout (following TextureFallbackChrModelID chains)
 	const modelToFdid = new Map();
+	const modelToLayoutId = new Map();
 	for (const [id, row] of chrModel) {
 		const fdid = displayToFdid.get(row.DisplayID);
 		if (fdid !== undefined)
 			modelToFdid.set(id, fdid);
+		if (row.CharComponentTextureLayoutID > 0)
+			modelToLayoutId.set(id, row.CharComponentTextureLayoutID);
+	}
+	for (const id of chrModel.keys()) {
+		if (modelToLayoutId.has(id))
+			continue;
+		const visited = new Set([id]);
+		let next = chrModel.get(id)?.TextureFallbackChrModelID || 0;
+		while (next > 0 && !visited.has(next)) {
+			visited.add(next);
+			const fallback = modelToLayoutId.get(next);
+			if (fallback !== undefined) {
+				modelToLayoutId.set(id, fallback);
+				break;
+			}
+			next = chrModel.get(next)?.TextureFallbackChrModelID || 0;
+		}
 	}
 
 	// ChrRaceXChrModel: raceId -> Map<sex, chrModelId>
@@ -240,6 +356,7 @@ export async function loadCharacterTables(getFile, dbDefs) {
 	const choiceGeosets = new Map();
 	const choiceSkinnedModels = new Map();
 	const choiceCondModels = new Map();
+	const choiceMaterials = new Map();
 
 	for (const row of custElements.values()) {
 		const choiceId = row.ChrCustomizationChoiceID;
@@ -275,6 +392,19 @@ export async function loadCharacterTables(getFile, dbDefs) {
 				let list = choiceCondModels.get(choiceId);
 				if (!list) { list = []; choiceCondModels.set(choiceId, list); }
 				list.push({ fileDataId: fdid, related });
+			}
+		}
+
+		if (row.ChrCustomizationMaterialID) {
+			const custMaterial = custMaterials.get(row.ChrCustomizationMaterialID);
+			if (custMaterial) {
+				let list = choiceMaterials.get(choiceId);
+				if (!list) { list = []; choiceMaterials.set(choiceId, list); }
+				list.push({
+					targetId: custMaterial.ChrModelTextureTargetID,
+					fileDataId: textureFileDataMap.get(custMaterial.MaterialResourcesID) || 0,
+					related,
+				});
 			}
 		}
 	}
@@ -411,6 +541,168 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			return (id % 100) === 1 || id === 3201 || id === 3202;
 		}
 
+		// Load and composite character preview textures (skin, face, markings/tattoos, extra, replaceable).
+		const blpCache = new Map();
+		const loadDecodedBlp = (fdid) => {
+			if (!blpCache.has(fdid)) {
+				blpCache.set(fdid, getFile(fdid).then(data => decodeBLP(data)));
+			}
+			return blpCache.get(fdid);
+		};
+
+		const layoutId = modelToLayoutId.get(modelId) || 0;
+		const layoutMaterials = modelMaterialByLayout.get(layoutId);
+		const layoutSections = sectionsByLayout.get(layoutId) || [];
+		const layersByType = new Map();
+		const replaceableByType = new Map();
+
+		if (layoutId > 0) {
+			const activeMaterials = [];
+			for (const choiceId of activeChoiceIds) {
+				const entries = choiceMaterials.get(choiceId);
+				if (!entries) continue;
+				for (const entry of entries) {
+					if (entry.related !== 0 && !activeChoiceIds.has(entry.related))
+						continue;
+					if (!entry.fileDataId)
+						continue;
+					activeMaterials.push(entry);
+				}
+			}
+			// Draw unconditional entries before related-choice overrides sharing the same layer/target.
+			activeMaterials.sort((a, b) => (a.related ? 1 : 0) - (b.related ? 1 : 0));
+
+			for (const entry of activeMaterials) {
+				const layerDef = textureLayerByKey.get(`${layoutId}-${entry.targetId}`);
+				if (!layerDef)
+					continue;
+
+				const textureType = layerDef.TextureType;
+				if (textureType !== SKIN_TEXTURE_TYPE && textureType !== SKIN_EXTRA_TEXTURE_TYPE) {
+					replaceableByType.set(textureType, entry.fileDataId);
+					continue;
+				}
+
+				const modelMaterial = layoutMaterials?.get(textureType);
+				if (!modelMaterial)
+					continue;
+
+				const mask = layerDef.TextureSectionTypeBitMask;
+				const sections = [];
+				if (mask === -1 || mask === 0xFFFFFFFF) {
+					sections.push({ X: 0, Y: 0, Width: modelMaterial.width, Height: modelMaterial.height });
+				} else if (mask !== 0) {
+					const unsignedMask = BigInt(mask >>> 0);
+					for (const row of layoutSections) {
+						if (row.SectionType >= 0 && ((1n << BigInt(row.SectionType)) & unsignedMask) !== 0n)
+							sections.push(row);
+					}
+				}
+				if (sections.length === 0)
+					continue;
+
+				let queue = layersByType.get(textureType);
+				if (!queue) { queue = []; layersByType.set(textureType, queue); }
+				for (const section of sections) {
+					queue.push({
+						targetId: entry.targetId,
+						layer: layerDef.Layer,
+						blendMode: layerDef.BlendMode,
+						fileDataId: entry.fileDataId,
+						section,
+					});
+				}
+			}
+		}
+
+		// Register composited textures into the GameModel texture palette.
+		const textures = [];
+		const textureIndexByKey = new Map();
+		const registerTexture = (key, tex) => {
+			const existing = textureIndexByKey.get(key);
+			if (existing !== undefined)
+				return existing;
+			const index = textures.length;
+			textures.push(tex);
+			textureIndexByKey.set(key, index);
+			return index;
+		};
+
+		const compositedIndexByType = new Map();
+		for (const [textureType, queue] of layersByType) {
+			const modelMaterial = layoutMaterials.get(textureType);
+			const decoded = await Promise.all(queue.map(async (item) => ({
+				targetId: item.targetId,
+				layer: item.layer,
+				blendMode: item.blendMode,
+				section: item.section,
+				image: await loadDecodedBlp(item.fileDataId),
+			})));
+			const composited = compositeCharacterTexture(modelMaterial.width, modelMaterial.height, decoded);
+			const idx = registerTexture(`comp:${textureType}`, {
+				width: composited.width,
+				height: composited.height,
+				rgba: composited.rgba,
+				wrapS: false,
+				wrapT: false,
+				textureType,
+				sourceFileDataIds: queue.map(item => item.fileDataId),
+			});
+			compositedIndexByType.set(textureType, idx);
+		}
+
+		const loadDirectTexture = async (fdid, wrapS, wrapT, textureType) => {
+			const key = `file:${fdid}:${wrapS ? 1 : 0}:${wrapT ? 1 : 0}:${textureType}`;
+			const existing = textureIndexByKey.get(key);
+			if (existing !== undefined)
+				return existing;
+			try {
+				const img = await loadDecodedBlp(fdid);
+				return registerTexture(key, {
+					width: img.width,
+					height: img.height,
+					rgba: img.rgba,
+					wrapS,
+					wrapT,
+					textureType,
+					sourceFileDataIds: [fdid],
+				});
+			} catch {
+				return -1;
+			}
+		};
+
+		async function prepareSubmeshTextureMap(m2, isVisible) {
+			const byCombo = new Map();
+			for (let i = 0; i < m2.skin.subMeshes.length; i++) {
+				const sub = m2.skin.subMeshes[i];
+				if (!sub.printable || !sub.triangleCount || !isVisible(sub, i))
+					continue;
+				if (sub.textureComboIndex < 0 || byCombo.has(sub.textureComboIndex))
+					continue;
+				const texIndex = m2.textureCombos[sub.textureComboIndex];
+				const tex = texIndex !== undefined ? m2.textures[texIndex] : undefined;
+				if (!tex) {
+					byCombo.set(sub.textureComboIndex, -1);
+					continue;
+				}
+				const wrapS = (tex.flags & 1) !== 0;
+				const wrapT = (tex.flags & 2) !== 0;
+				let resolved = -1;
+				if (tex.type === SKIN_TEXTURE_TYPE || tex.type === SKIN_EXTRA_TEXTURE_TYPE) {
+					resolved = compositedIndexByType.get(tex.type)
+						?? compositedIndexByType.get(SKIN_TEXTURE_TYPE)
+						?? -1;
+				} else if (tex.type !== 0 && replaceableByType.has(tex.type)) {
+					resolved = await loadDirectTexture(replaceableByType.get(tex.type), wrapS, wrapT, tex.type);
+				} else if (tex.fileDataID > 0) {
+					resolved = await loadDirectTexture(tex.fileDataID, wrapS, wrapT, tex.type);
+				}
+				byCombo.set(sub.textureComboIndex, resolved);
+			}
+			return (sub) => byCombo.get(sub.textureComboIndex) ?? -1;
+		}
+
 		// Load primary Character M2, skeleton and Stand frame-0 pose.
 		const baseM2 = await loadRiggedM2(getFile, targetFileDataId);
 		const rig = await loadSkeleton(getFile, baseM2);
@@ -418,7 +710,8 @@ export async function loadCharacterTables(getFile, dbDefs) {
 
 		const skinnedBase = skinVertices(baseM2.positions, baseM2.boneIndices, baseM2.boneWeights, boneMatrices);
 		const meshes = [];
-		const baseMesh = extractVisibleMesh(baseM2, skinnedBase.positions, skinnedBase.boneIndices, isBaseSubmeshVisible);
+		const baseTextureFor = await prepareSubmeshTextureMap(baseM2, isBaseSubmeshVisible);
+		const baseMesh = extractVisibleMesh(baseM2, skinnedBase.positions, skinnedBase.boneIndices, isBaseSubmeshVisible, baseTextureFor);
 		if (baseMesh)
 			meshes.push(baseMesh);
 
@@ -430,11 +723,14 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			const collBones = (await loadSkeleton(getFile, collM2)).bones;
 			const remap = buildBoneRemap(collBones, rig.bones);
 			const skinnedColl = skinVertices(collM2.positions, collM2.boneIndices, collM2.boneWeights, boneMatrices, remap);
+			const isCollVisible = sub => sub.submeshID === 0 || geosets.has(sub.submeshID);
+			const collTextureFor = await prepareSubmeshTextureMap(collM2, isCollVisible);
 			const collMesh = extractVisibleMesh(
 				collM2,
 				skinnedColl.positions,
 				skinnedColl.boneIndices,
-				sub => sub.submeshID === 0 || geosets.has(sub.submeshID),
+				isCollVisible,
+				collTextureFor,
 			);
 			if (collMesh)
 				meshes.push(collMesh);
@@ -461,7 +757,9 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			position: faceFront(att.position),
 		}));
 
-		return { meshes, skeleton, animations, attachments };
+		return textures.length > 0
+			? { meshes, skeleton, animations, attachments, textures }
+			: { meshes, skeleton, animations, attachments };
 	}
 
 	return { listRaces, listCustomizations, assembleCharacter };

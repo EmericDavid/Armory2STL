@@ -108,8 +108,8 @@ describe('M2 loader effect filtering', () => {
 
     const rigged = await loadRiggedM2(getFile, 100);
     expect(rigged.skin.subMeshes).toEqual([
-      { submeshID: 0, triangleStart: 0, triangleCount: 3, printable: true },
-      { submeshID: 2501, triangleStart: 3, triangleCount: 3, printable: false },
+      { submeshID: 0, triangleStart: 0, triangleCount: 3, printable: true, textureComboIndex: 0, alphaTest: false, twoSided: false },
+      { submeshID: 2501, triangleStart: 3, triangleCount: 3, printable: false, textureComboIndex: 0, alphaTest: false, twoSided: false },
     ]);
     // Only the 6 skin vertices exist; emitters never synthesize geometry.
     expect(rigged.positions.length).toBe(6 * 3);

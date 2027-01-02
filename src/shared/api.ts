@@ -3,11 +3,12 @@ import type { Character, NameOnPlate, Placement, Prop } from '../core/design';
 import type { ExportBuildStage } from '../core/exportPrintFiles';
 import type { RemeshSettings } from '../core/remeshSettings';
 import type { CustomizationOption, PlayableRace, PropSearch } from '../gameData/provider';
-import type { PreviewPieces } from '../core/buildPieces';
+import type { PreviewPieces, TexturedCharacter } from '../core/buildPieces';
 import type { Solid } from '../geometry/solid';
 
 export interface Preview {
   pieces: PreviewPieces;
+  texturedCharacter: TexturedCharacter;
   character: Character;
   customizations: CustomizationOption[];
   baseSizeId: BaseSizeId | null;
@@ -21,6 +22,7 @@ export interface Preview {
 
 export interface CharacterPreview {
   pieces: PreviewPieces;
+  texturedCharacter: TexturedCharacter;
   character: Character;
   customizations: CustomizationOption[];
 }
