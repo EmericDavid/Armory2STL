@@ -1,7 +1,8 @@
 import { Ray, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BASE_SIZES, type BaseSizeId } from './baseSize';
-import { BASE, PLAIN_RIM, type Design, type NameOnPlate } from './design';
+import { buildPieces } from './buildPieces';
+import { BASE, DEFAULT_POSE, PLAIN_RIM, type Design, type NameOnPlate } from './design';
 import { exportStlZip } from './exportStlZip';
 import { exportFitTest } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE, HUMAN_MALE_HEIGHT_YARDS, printScaleForHumanMaleHeight } from './printScale';
@@ -13,6 +14,7 @@ import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh,
 
 const humanMale: Design = {
   character: { raceId: 1, bodyType: 0, choices: [] },
+  pose: DEFAULT_POSE,
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
@@ -203,6 +205,69 @@ describe('exporting a Design as a zip of STLs', () => {
     expectSingleSolid(customized);
     expect(bounds(customized).max[2]).toBeGreaterThan(bounds(plain).max[2] + 2);
     expect(volume(customized)).toBeGreaterThan(volume(plain) + 10);
+  });
+
+  it('moves the expected parts in the exported Figure and preview for a chosen animation frame', { timeout: 30_000 }, async () => {
+    const gameData = createFakeGameDataProvider();
+    const stand = readBinaryStl(entries.get('Figure.stl')!);
+    const walkA = readBinaryStl(readZip(await exportStlZip({
+      ...humanMale, pose: { animationId: 4, frameTimeMs: 250 },
+    }, gameData)).get('Figure.stl')!);
+    const walkB = readBinaryStl(readZip(await exportStlZip({
+      ...humanMale, pose: { animationId: 4, frameTimeMs: 750 },
+    }, gameData)).get('Figure.stl')!);
+    const waveDesign: Design = { ...humanMale, pose: { animationId: 67, frameTimeMs: 1000 } };
+    const waveBuilt = await buildPieces(waveDesign, gameData);
+    const wave = readBinaryStl(readZip(await exportStlZip(waveDesign, gameData)).get('Figure.stl')!);
+
+    expectSingleSolid(walkA);
+    expectSingleSolid(walkB);
+    expectSingleSolid(wave);
+
+    const armBounds = (mesh: StlMesh, side: 'left' | 'right') => {
+      const verts: number[] = [];
+      for (let i = 0; i < mesh.vertices.length; i += 3) {
+        const x = mesh.vertices[i]!;
+        const z = mesh.vertices[i + 2]!;
+        if (z < BASE.height + 24) continue;
+        if ((side === 'left' && x > 8.0) || (side === 'right' && x < -8.0)) {
+          verts.push(x, mesh.vertices[i + 1]!, z);
+        }
+      }
+      return bounds({ vertices: verts, triangles: [] });
+    };
+
+    const standLeft = armBounds(stand, 'left');
+    const standRight = armBounds(stand, 'right');
+    const walkALeft = armBounds(walkA, 'left');
+    const walkARight = armBounds(walkA, 'right');
+    const walkBLeft = armBounds(walkB, 'left');
+    const walkBRight = armBounds(walkB, 'right');
+
+    // Walk at 250 ms swings the left arm forward (-Y) and right arm back (+Y); 750 ms swaps them.
+    expect(walkALeft.min[1]).toBeLessThan(standLeft.min[1] - 4);
+    expect(walkARight.max[1]).toBeGreaterThan(standRight.max[1] + 4);
+    expect(walkBRight.min[1]).toBeLessThan(standRight.min[1] - 4);
+    expect(walkBLeft.max[1]).toBeGreaterThan(standLeft.max[1] + 4);
+
+    // EmoteWave (external track) raises the right arm forward and up while leaving the left arm still.
+    const waveLeft = armBounds(wave, 'left');
+    const waveRight = armBounds(wave, 'right');
+    expect(waveRight.min[1]).toBeLessThan(standRight.min[1] - 8);
+    expect(waveRight.max[2]).toBeGreaterThan(standRight.max[2] + 4);
+    expect(waveLeft.min[1]).toBeCloseTo(standLeft.min[1], 0);
+    expect(waveLeft.max[2]).toBeCloseTo(standLeft.max[2], 0);
+
+    // The textured view receives the exact same frozen animation frame as the exported Figure.
+    let texturedRightMinY = Infinity;
+    for (const mesh of waveBuilt.texturedCharacter.meshes) {
+      for (let i = 0; i < mesh.positions.length; i += 3) {
+        if (mesh.positions[i]! * DEFAULT_PRINT_SCALE < -8.0) {
+          texturedRightMinY = Math.min(texturedRightMinY, mesh.positions[i + 1]! * DEFAULT_PRINT_SCALE);
+        }
+      }
+    }
+    expect(texturedRightMinY).toBeCloseTo(waveRight.min[1], 0);
   });
 
   it.each([

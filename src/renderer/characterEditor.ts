@@ -1,12 +1,13 @@
-import type { BodyType, Character } from '../core/design';
+import type { BodyType, Character, Pose } from '../core/design';
 import type { PreviewPieces, TexturedCharacter } from '../core/buildPieces';
-import type { CustomizationOption, PlayableRace } from '../gameData/provider';
+import type { AnimationClipSummary, CustomizationOption, PlayableRace } from '../gameData/provider';
 import type { RunAction } from './propPicker';
 
 export function characterEditor(
   run: RunAction,
   showPieces: (pieces: PreviewPieces) => void,
   showTexturedCharacter: (character: TexturedCharacter) => void,
+  showPose: (pose: Pose, animations: AnimationClipSummary[], textured: TexturedCharacter) => void,
 ) {
   const raceSelect = document.querySelector<HTMLSelectElement>('#race-select')!;
   const bodySelect = document.querySelector<HTMLSelectElement>('#body-type-select')!;
@@ -101,6 +102,7 @@ export function characterEditor(
         options = updated.customizations;
         showPieces(updated.pieces);
         showTexturedCharacter(updated.texturedCharacter);
+        showPose(updated.pose, updated.animations, updated.texturedCharacter);
         syncControls();
         return '';
       } catch (error) {

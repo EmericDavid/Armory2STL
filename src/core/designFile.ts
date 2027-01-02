@@ -2,13 +2,14 @@ import { DEFAULT_BASE_SIZE_ID, findBaseSize, type BaseSizeId } from './baseSize'
 import type { GameDataProvider } from '../gameData/provider';
 import { buildPieces, type BuiltPieces } from './buildPieces';
 import {
-  CENTRED, DEFAULT_CLEARANCE_MM, MAX_CLEARANCE_MM, PLAIN_RIM,
-  type Character, type Design, type FigurePlacement, type NameOnPlate, type Placement, type Prop,
+  CENTRED, DEFAULT_CLEARANCE_MM, DEFAULT_POSE, MAX_CLEARANCE_MM, PLAIN_RIM,
+  type Character, type Design, type FigurePlacement, type NameOnPlate, type Placement, type Pose, type Prop,
 } from './design';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSettings';
 
 /**
+ * Version 10 adds Pose (animation ID and frame time). Older files open in frame 0 of Stand.
  * Version 9 adds Figure lift. Older files open with the Figure touching the Base.
  * Version 8 adds Character customization choice IDs. Older files open with default choices.
  * Version 7 adds the Name on the plate. Older files open with a plain rim.
@@ -26,12 +27,13 @@ import { DEFAULT_REMESH, readDetailMm, type RemeshSettings } from './remeshSetti
  * unsupported version. Add a fixture for each older version the reader keeps.
  * Game data and generated pieces stay out of the file.
  */
-const VERSION = 9;
+const VERSION = 10;
 
-export function serializeDesign({ character, base, printScale, placement, clearanceMm, remesh }: Design): string {
+export function serializeDesign({ character, pose, base, printScale, placement, clearanceMm, remesh }: Design): string {
   const choices = {
     version: VERSION,
     character: readCharacter(character, VERSION),
+    pose: readPose(pose),
     base: readBase(base, VERSION),
     printScale: readPrintScale(printScale),
     placement: readPlacement(placement),
@@ -39,6 +41,18 @@ export function serializeDesign({ character, base, printScale, placement, cleara
     remesh: readRemeshSettings(remesh),
   };
   return `${JSON.stringify(choices, null, 2)}\n`;
+}
+
+export function readPose(value: unknown): Pose {
+  if (!isRecord(value)) throw new Error('The Design needs a Pose with an animation ID and frame time.');
+  const { animationId, frameTimeMs } = value;
+  if (typeof animationId !== 'number' || !Number.isSafeInteger(animationId) || animationId < 0) {
+    throw new Error('The Pose animation ID must be a non-negative integer.');
+  }
+  if (!finite(frameTimeMs) || frameTimeMs < 0) {
+    throw new Error('The Pose frame time must be zero or a positive number of milliseconds.');
+  }
+  return { animationId, frameTimeMs };
 }
 
 export function readCharacter(value: unknown, version = VERSION): Character {
@@ -166,12 +180,13 @@ function readDesign(json: string): Design {
   }
 
   const character = readCharacter(document.character, document.version);
+  const pose = document.version < 10 ? { ...DEFAULT_POSE } : readPose(document.pose);
   const base = readBase(document.base, document.version);
   const printScale = document.version < 3 ? DEFAULT_PRINT_SCALE : readPrintScale(document.printScale);
   const placement = document.version < 5 ? { ...CENTRED } : readPlacement(document.placement, document.version);
   const clearanceMm = document.version < 5 ? DEFAULT_CLEARANCE_MM : readClearance(document.clearanceMm);
   const remesh = document.version < 6 ? { ...DEFAULT_REMESH } : readRemeshSettings(document.remesh);
-  return { character, base, printScale, placement, clearanceMm, remesh };
+  return { character, pose, base, printScale, placement, clearanceMm, remesh };
 }
 
 /** Loads the choices and builds their preview, surfacing missing game data before the Design is opened. */

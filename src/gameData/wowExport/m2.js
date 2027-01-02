@@ -181,6 +181,11 @@ export async function loadStaticModel(getFile, fileDataID) {
 export async function loadRiggedM2(getFile, fileDataID) {
 	const { model, skinID, textureFileIDs, skeletonFileID, animFileIDs } = parseM2Chunks(await getFile(fileDataID));
 	const flags = model.readUInt32LE(16);
+	const globalLoopCount = model.readUInt32LE(20);
+	const globalLoopOfs = model.readUInt32LE(24);
+	if (globalLoopCount && globalLoopOfs + globalLoopCount * 4 > model.length)
+		throw new Error('Invalid M2 global loop table.');
+	const globalLoops = Array.from({ length: globalLoopCount }, (_, i) => model.readInt32LE(globalLoopOfs + i * 4));
 	const vertices = parseChunk_MD21_vertices(model);
 	const animCount = model.readUInt32LE(28);
 	const animOfs = model.readUInt32LE(32);
@@ -202,6 +207,7 @@ export async function loadRiggedM2(getFile, fileDataID) {
 
 	return {
 		flags,
+		globalLoops,
 		...vertices,
 		bones,
 		animations,

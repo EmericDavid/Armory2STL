@@ -2,7 +2,8 @@ import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { HUMAN_MALE_HEIGHT_YARDS } from '../core/printScale';
 import { loadManifold, positionsOf } from '../geometry/manifold';
 import type {
-  Attachment, Bone, CustomizationOption, GameDataProvider, GameModel, GameModelMesh, GameModelTexture, PlayableRace, Vec3,
+  AnimationClip, Attachment, Bone, BoneAnimationTrack, CustomizationOption, GameDataProvider, GameModel,
+  GameModelMesh, GameModelTexture, PlayableRace, Quat, Vec3,
 } from './provider';
 
 const SYNTHETIC_RACES: PlayableRace[] = [
@@ -121,6 +122,90 @@ const ATTACHMENTS: Attachment[] = [
   { id: 11, bone: bone('Head'), position: [0, 0, 0.3] }, // Head (helm)
 ];
 
+function rotX(deg: number): Quat {
+  const half = (deg * Math.PI) / 360;
+  return [Math.sin(half), 0, 0, Math.cos(half)];
+}
+
+function buildTracks(entries: Record<string, BoneAnimationTrack>): Array<BoneAnimationTrack | undefined> {
+  const tracks: Array<BoneAnimationTrack | undefined> = new Array(SKELETON.length).fill(undefined);
+  for (const [name, track] of Object.entries(entries)) {
+    tracks[bone(name)] = track;
+  }
+  return tracks;
+}
+
+const STAND_TRACKS = buildTracks({
+  Spine: {
+    rotation: {
+      interpolation: 'linear',
+      timestamps: [0, 1000, 2000],
+      values: [rotX(0), rotX(4), rotX(0)],
+    },
+  },
+});
+
+const WALK_TRACKS = buildTracks({
+  ArmL: {
+    rotation: {
+      interpolation: 'linear',
+      timestamps: [0, 250, 500, 750, 1000],
+      values: [rotX(0), rotX(-35), rotX(0), rotX(35), rotX(0)],
+    },
+  },
+  ArmR: {
+    rotation: {
+      interpolation: 'linear',
+      timestamps: [0, 250, 500, 750, 1000],
+      values: [rotX(0), rotX(35), rotX(0), rotX(-35), rotX(0)],
+    },
+  },
+  LegL: {
+    rotation: {
+      interpolation: 'linear',
+      timestamps: [0, 250, 500, 750, 1000],
+      values: [rotX(0), rotX(20), rotX(0), rotX(-20), rotX(0)],
+    },
+  },
+  LegR: {
+    rotation: {
+      interpolation: 'linear',
+      timestamps: [0, 250, 500, 750, 1000],
+      values: [rotX(0), rotX(-20), rotX(0), rotX(20), rotX(0)],
+    },
+  },
+});
+
+const WAVE_TRACKS = buildTracks({
+  ArmR: {
+    rotation: {
+      interpolation: 'linear',
+      timestamps: [0, 1000, 2000],
+      values: [rotX(0), rotX(-120), rotX(0)],
+    },
+  },
+});
+
+const MOUNT_TRACKS = buildTracks({
+  LegL: {
+    rotation: { interpolation: 'linear', timestamps: [0, 2000], values: [rotX(-50), rotX(-50)] },
+  },
+  LegR: {
+    rotation: { interpolation: 'linear', timestamps: [0, 2000], values: [rotX(-50), rotX(-50)] },
+  },
+});
+
+const SYNTHETIC_ANIMATIONS: AnimationClip[] = [
+  { id: 0, name: 'Stand', durationMs: 2000, tracks: STAND_TRACKS },
+  { id: 4, name: 'Walk', durationMs: 1000, tracks: WALK_TRACKS },
+  { id: 67, name: 'EmoteWave', durationMs: 2000, external: true },
+  { id: 91, name: 'Mount', durationMs: 2000, tracks: MOUNT_TRACKS },
+];
+
+const EXTERNAL_TRACKS = new Map<number, Array<BoneAnimationTrack | undefined>>([
+  [67, WAVE_TRACKS],
+]);
+
 function buildHumanoid(wasm: ManifoldToplevel, activeChoices: Set<number>): GameModel {
   const { Manifold } = wasm;
 
@@ -183,13 +268,12 @@ function buildHumanoid(wasm: ManifoldToplevel, activeChoices: Set<number>): Game
   return {
     meshes,
     skeleton: SKELETON,
-    animations: [
-      { id: 0, name: 'Stand', durationMs: 2000 },
-      { id: 4, name: 'Walk', durationMs: 1000 },
-      { id: 91, name: 'Mount', durationMs: 2000 },
-    ],
+    animations: SYNTHETIC_ANIMATIONS,
     attachments: ATTACHMENTS,
     textures: syntheticTextures(),
+    async loadAnimationTracks(animationId) {
+      return EXTERNAL_TRACKS.get(animationId) ?? [];
+    },
   };
 }
 

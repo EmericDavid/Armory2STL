@@ -31,27 +31,13 @@
 import { decodeBLP } from './blp.js';
 import { compositeCharacterTexture, SKIN_EXTRA_TEXTURE_TYPE, SKIN_TEXTURE_TYPE } from './charTexture.js';
 import { loadRiggedM2 } from './m2.js';
-import { boneName, buildBoneRemap, evaluateStandFrame0, loadSkeleton, skinVertices } from './skel.js';
+import { boneName, buildBoneRemap, faceFront, listRigAnimations, loadRigAnimationTracks, loadSkeleton, remapBoneIndices } from './skel.js';
 import { readWDC, readWDCHeader } from './wdc.js';
 
 const BODY_TYPE_NAMES = { 0: 'Body 1', 1: 'Body 2' };
-const ANIM_NAMES = {
-	0: 'Stand', 1: 'Death', 2: 'Spell', 3: 'Stop', 4: 'Walk', 5: 'Run',
-	91: 'Mount', 94: 'MountSpecial',
-};
 
 function isSkinCompositeType(textureType) {
 	return textureType === SKIN_TEXTURE_TYPE || textureType === SKIN_EXTRA_TEXTURE_TYPE;
-}
-
-/**
- * Rotate native M2 Z-up (+X forward, +Y left, +Z up) by -90 deg around Z
- * into print/preview Z-up (-Y forward, +X left, +Z up).
- * @param {[number, number, number]} vec
- * @returns {[number, number, number]}
- */
-function faceFront([x, y, z]) {
-	return [y, -x, z];
 }
 
 /**
@@ -59,7 +45,7 @@ function faceFront([x, y, z]) {
  * omitting unused vertices so downstream remeshing only touches active geometry.
  * Groups submeshes by resolved preview texture when texture lookup is provided.
  */
-function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible, resolveSubmeshTexture) {
+function extractVisibleMesh(m2, bindPositions, boneIndices, isVisible, resolveSubmeshTexture) {
 	const { indices: skinIndices, subMeshes } = m2.skin;
 	const chosenSubmeshes = [];
 	let triIndexCount = 0;
@@ -74,7 +60,7 @@ function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible, resolveS
 	if (triIndexCount === 0)
 		return null;
 
-	const vertexCount = posedPositions.length / 3;
+	const vertexCount = bindPositions.length / 3;
 	const remap = new Int32Array(vertexCount).fill(-1);
 	const outIndices = new Uint32Array(triIndexCount);
 	const usedVertices = [];
@@ -119,9 +105,9 @@ function extractVisibleMesh(m2, posedPositions, boneIndices, isVisible, resolveS
 		const src = usedVertices[i];
 		const sp = src * 3;
 		const dp = i * 3;
-		positions[dp] = posedPositions[sp + 1];
-		positions[dp + 1] = -posedPositions[sp];
-		positions[dp + 2] = posedPositions[sp + 2];
+		positions[dp] = bindPositions[sp + 1];
+		positions[dp + 1] = -bindPositions[sp];
+		positions[dp + 2] = bindPositions[sp + 2];
 
 		const sb = src * 4;
 		const db = i * 4;
@@ -439,7 +425,29 @@ export async function loadCharacterTables(getFile, dbDefs) {
 		return optionsByModel.get(modelId) || [];
 	}
 
+	let cachedCharacterKey = '';
+	let cachedCharacterPromise = null;
+
 	async function assembleCharacter({ raceId, bodyType, choices = [] }) {
+		const cacheKey = `${raceId}:${bodyType}:${[...choices].sort((a, b) => a - b).join(',')}`;
+		if (cacheKey === cachedCharacterKey && cachedCharacterPromise)
+			return cachedCharacterPromise;
+
+		const build = assembleCharacterUncached({ raceId, bodyType, choices });
+		cachedCharacterKey = cacheKey;
+		cachedCharacterPromise = build;
+		try {
+			return await build;
+		} catch (error) {
+			if (cachedCharacterPromise === build) {
+				cachedCharacterKey = '';
+				cachedCharacterPromise = null;
+			}
+			throw error;
+		}
+	}
+
+	async function assembleCharacterUncached({ raceId, bodyType, choices = [] }) {
 		const { modelId, fileDataId: defaultFileDataId } = resolveModel(raceId, bodyType);
 		const options = optionsByModel.get(modelId) || [];
 
@@ -749,32 +757,30 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			return (sub) => byCombo.get(sub.textureComboIndex) ?? -1;
 		}
 
-		// Load primary Character M2, skeleton and Stand frame-0 pose.
+		// Load primary Character M2 and skeleton in bind pose; Pose evaluates animation frames downstream.
 		const baseM2 = await loadRiggedM2(getFile, targetFileDataId);
 		const rig = await loadSkeleton(getFile, baseM2);
-		const boneMatrices = await evaluateStandFrame0(getFile, rig);
 
-		const skinnedBase = skinVertices(baseM2.positions, baseM2.boneIndices, baseM2.boneWeights, boneMatrices);
 		const meshes = [];
 		const baseTextureFor = await prepareSubmeshTextureMap(baseM2, isBaseSubmeshVisible);
-		const baseMesh = extractVisibleMesh(baseM2, skinnedBase.positions, skinnedBase.boneIndices, isBaseSubmeshVisible, baseTextureFor);
+		const baseMesh = extractVisibleMesh(baseM2, baseM2.positions, baseM2.boneIndices, isBaseSubmeshVisible, baseTextureFor);
 		if (baseMesh)
 			meshes.push(baseMesh);
 
-		// Load, remap and pose each active skinned customization model.
+		// Load and remap each active skinned customization model onto the Character skeleton.
 		for (const [collFdid, geosets] of neededSkinned) {
 			if (geosets.size === 0)
 				continue;
 			const collM2 = await loadRiggedM2(getFile, collFdid);
 			const collBones = (await loadSkeleton(getFile, collM2)).bones;
 			const remap = buildBoneRemap(collBones, rig.bones);
-			const skinnedColl = skinVertices(collM2.positions, collM2.boneIndices, collM2.boneWeights, boneMatrices, remap);
+			const remappedIndices = remapBoneIndices(collM2.boneIndices, remap);
 			const isCollVisible = sub => sub.submeshID === 0 || geosets.has(sub.submeshID);
 			const collTextureFor = await prepareSubmeshTextureMap(collM2, isCollVisible);
 			const collMesh = extractVisibleMesh(
 				collM2,
-				skinnedColl.positions,
-				skinnedColl.boneIndices,
+				collM2.positions,
+				remappedIndices,
 				isCollVisible,
 				collTextureFor,
 			);
@@ -791,11 +797,8 @@ export async function loadCharacterTables(getFile, dbDefs) {
 			pivot: faceFront(bone.pivot),
 		}));
 
-		const animations = (rig.animations || []).map(anim => ({
-			id: anim.id,
-			name: ANIM_NAMES[anim.id] || `Animation ${anim.id}`,
-			durationMs: anim.duration,
-		}));
+		const animations = listRigAnimations(rig);
+		const loadAnimationTracks = (animationId) => loadRigAnimationTracks(getFile, rig, animationId);
 
 		const attachments = (rig.attachments || []).map(att => ({
 			id: att.id,
@@ -804,8 +807,8 @@ export async function loadCharacterTables(getFile, dbDefs) {
 		}));
 
 		return textures.length > 0
-			? { meshes, skeleton, animations, attachments, textures }
-			: { meshes, skeleton, animations, attachments };
+			? { meshes, skeleton, animations, attachments, textures, loadAnimationTracks }
+			: { meshes, skeleton, animations, attachments, loadAnimationTracks };
 	}
 
 	return { listRaces, listCustomizations, assembleCharacter };

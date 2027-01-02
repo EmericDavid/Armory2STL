@@ -62,6 +62,11 @@
       button.preset .cons { color: #f0d0c8; }
       #custom-scale .row { align-items: flex-end; }
       #smooth-surface { width: auto; margin: 0 4px 0 0; vertical-align: middle; }
+      #pose-scrubber { padding: 4px 0; border: 0; background: transparent; cursor: pointer; }
+      #pose-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px;
+        align-items: center; margin-top: 8px; }
+      #pose-controls button { padding: 8px 10px; white-space: nowrap; }
+      #pose-readout { float: right; color: #e8e8ea; font-variant-numeric: tabular-nums; }
       #export-dialog { width: min(440px, calc(100% - 32px)); padding: 18px; border: 1px solid #44454c;
         border-radius: 8px; background: #222328; color: #e8e8ea; }
       #export-dialog::backdrop { background: #0008; }
@@ -99,6 +104,28 @@
             <label>Body type<select id="body-type-select"></select></label>
           </div>
           <div id="customizations" class="customizations" aria-label="Character customization"></div>
+        </section>
+        <section>
+          <div class="row">
+            <h2>Pose</h2>
+            <button type="button" id="pose-reset">Reset</button>
+          </div>
+          <label>Filter animations
+            <input id="pose-filter" type="search" placeholder="Stand, Walk, Wave, Dance…" />
+          </label>
+          <label style="display: block; margin-top: 8px;">Animation
+            <select id="pose-animation"></select>
+          </label>
+          <label style="display: block; margin-top: 10px;">
+            Frame <span id="pose-readout">0 / 0 ms</span>
+            <input id="pose-scrubber" type="range" min="0" max="0" step="1" value="0" />
+          </label>
+          <div id="pose-controls">
+            <button type="button" id="pose-prev" title="Previous frame">−1 frame</button>
+            <input id="pose-time" type="number" min="0" step="1" value="0" aria-label="Frame time (ms)" />
+            <button type="button" id="pose-next" title="Next frame">+1 frame</button>
+          </div>
+          <p>Scrub to any frame and release to freeze both views for export.</p>
         </section>
         <section>
           <h2>Print Scale</h2>

@@ -1,8 +1,8 @@
 import type { BaseSizeId } from '../core/baseSize';
-import type { Character, FigurePlacement, NameOnPlate, Prop } from '../core/design';
+import type { Character, FigurePlacement, NameOnPlate, Pose, Prop } from '../core/design';
 import type { ExportBuildStage } from '../core/exportPrintFiles';
 import type { RemeshSettings } from '../core/remeshSettings';
-import type { CustomizationOption, PlayableRace, PropSearch } from '../gameData/provider';
+import type { AnimationClipSummary, CustomizationOption, PlayableRace, PropSearch } from '../gameData/provider';
 import type { PreviewPieces, TexturedCharacter } from '../core/buildPieces';
 import type { Solid } from '../geometry/solid';
 
@@ -11,6 +11,8 @@ export interface Preview {
   texturedCharacter: TexturedCharacter;
   character: Character;
   customizations: CustomizationOption[];
+  pose: Pose;
+  animations: AnimationClipSummary[];
   baseSizeId: BaseSizeId | null;
   nameOnPlate: NameOnPlate;
   props: Prop[];
@@ -25,6 +27,14 @@ export interface CharacterPreview {
   texturedCharacter: TexturedCharacter;
   character: Character;
   customizations: CustomizationOption[];
+  pose: Pose;
+  animations: AnimationClipSummary[];
+}
+
+export interface PosePreview {
+  pieces: PreviewPieces;
+  texturedCharacter: TexturedCharacter;
+  pose: Pose;
 }
 
 export type ExportStage = ExportBuildStage | 'saving';
@@ -40,6 +50,10 @@ export interface Armory2StlApi {
   buildPieces(): Promise<Preview & { races: PlayableRace[]; install?: string; warning?: string }>;
   chooseInstall(): Promise<(Preview & { folder: string; races: PlayableRace[] }) | null>;
   setCharacter(character: Character): Promise<CharacterPreview>;
+  /** Pose the textured Character without solidifying, for live frame scrubbing. */
+  previewPose(pose: Pose): Promise<TexturedCharacter>;
+  /** Freeze the Character in a Pose and rebuild both the textured view and grey print preview. */
+  setPose(pose: Pose): Promise<PosePreview>;
   searchProps(query: string, start: number): Promise<PropSearch>;
   setProps(props: Prop[]): Promise<PreviewPieces>;
   /** Sets the Base size override (or null for automatic suggestion) and returns the rebuilt Base. */
@@ -66,6 +80,8 @@ export const IPC = {
   buildPieces: 'pieces:build',
   chooseInstall: 'install:choose',
   setCharacter: 'character:set',
+  previewPose: 'pose:preview',
+  setPose: 'pose:set',
   searchProps: 'props:search',
   setProps: 'props:set',
   setBaseSize: 'base-size:set',

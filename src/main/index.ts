@@ -3,15 +3,16 @@ import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { DEFAULT_BASE_SIZE_ID, type BaseSizeId } from '../core/baseSize';
 import type { BuiltPieces } from '../core/buildPieces';
-import { CENTRED, DEFAULT_CLEARANCE_MM, PLAIN_RIM, type Character, type Design } from '../core/design';
+import { CENTRED, DEFAULT_CLEARANCE_MM, DEFAULT_POSE, PLAIN_RIM, type Character, type Design, type Pose } from '../core/design';
 import {
   readBaseProps, readBaseSizeId, readCharacter, readClearance, readNameOnPlate, readPlacement,
-  readPrintScale, readRemeshSettings, serializeDesign,
+  readPose, readPrintScale, readRemeshSettings, serializeDesign,
 } from '../core/designFile';
+import { isMissingAnimationError } from '../core/pose';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { DEFAULT_REMESH } from '../core/remeshSettings';
 import { findRetailInstall } from '../gameData/localProvider';
-import type { CustomizationOption } from '../gameData/provider';
+import type { AnimationClipSummary, CustomizationOption } from '../gameData/provider';
 import { IPC, type Armory2StlApi, type ExportStage } from '../shared/api';
 import { offerAppUpdate } from './appUpdate';
 import { runGeometry, useInstall } from './runGeometry';
@@ -20,6 +21,7 @@ import { loadClearance, loadDetail, loadPrintScale, saveClearance, saveDetail, s
 
 let design: Design = {
   character: { raceId: 1, bodyType: 0, choices: [] },
+  pose: DEFAULT_POSE,
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: CENTRED,
@@ -87,6 +89,8 @@ function preview(next: Design, built: BuiltPieces, customizations: Customization
     texturedCharacter: built.texturedCharacter,
     character: next.character,
     customizations,
+    pose: next.pose,
+    animations: built.animations,
     baseSizeId: next.base.sizeId,
     nameOnPlate: next.base.nameOnPlate,
     props: next.base.props,
@@ -132,9 +136,13 @@ ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['choos
   const previousInstall = install;
   useInstall(folder);
   try {
-    // Switching from synthetic fallback clears synthetic customization IDs that do not exist in retail data.
+    // Switching from synthetic fallback clears synthetic customization IDs and resets Pose.
     const next = previousInstall === undefined
-      ? { ...design, character: { raceId: design.character.raceId, bodyType: design.character.bodyType, choices: [] } }
+      ? {
+          ...design,
+          character: { raceId: design.character.raceId, bodyType: design.character.bodyType, choices: [] },
+          pose: { ...DEFAULT_POSE },
+        }
       : design;
     const built = await buildPreviewWithRaces(next);
     install = folder;
@@ -145,14 +153,54 @@ ipcMain.handle(IPC.chooseInstall, async (event): ReturnType<Armory2StlApi['choos
   }
 });
 
+function clampPoseToAnimations(pose: Pose, animations: AnimationClipSummary[]): Pose {
+  const clip = animations.find((anim) => anim.id === pose.animationId);
+  if (!clip || pose.frameTimeMs <= clip.durationMs) return pose;
+  return { ...pose, frameTimeMs: clip.durationMs };
+}
+
 ipcMain.handle(IPC.setCharacter, async (_event, value: unknown): ReturnType<Armory2StlApi['setCharacter']> => {
   const character = readCharacter(value);
-  const next = { ...design, character };
-  const [built, customizations] = await Promise.all([
-    runGeometry('buildPieces', next),
-    customizationsFor(character),
-  ]);
-  return { pieces: acceptPieces(next, built), texturedCharacter: built.texturedCharacter, character, customizations };
+  let next = { ...design, character };
+  let built: BuiltPieces;
+  try {
+    built = await runGeometry('buildPieces', next);
+  } catch (error) {
+    if (next.pose.animationId === DEFAULT_POSE.animationId || !isMissingAnimationError(error, next.pose.animationId)) {
+      throw error;
+    }
+    next = { ...next, pose: { ...DEFAULT_POSE } };
+    built = await runGeometry('buildPieces', next);
+  }
+  const customizations = await customizationsFor(character);
+  const clampedPose = clampPoseToAnimations(next.pose, built.animations);
+  next = { ...next, pose: clampedPose };
+  return {
+    pieces: acceptPieces(next, built),
+    texturedCharacter: built.texturedCharacter,
+    character,
+    customizations,
+    pose: clampedPose,
+    animations: built.animations,
+  };
+});
+
+ipcMain.handle(IPC.previewPose, async (_event, value: unknown): ReturnType<Armory2StlApi['previewPose']> => {
+  const pose = readPose(value);
+  return runGeometry('previewPose', { character: design.character, pose });
+});
+
+ipcMain.handle(IPC.setPose, async (_event, value: unknown): ReturnType<Armory2StlApi['setPose']> => {
+  const pose = readPose(value);
+  const next = { ...design, pose };
+  const built = await runGeometry('buildPieces', next);
+  const clamped = clampPoseToAnimations(pose, built.animations);
+  const finalDesign = { ...next, pose: clamped };
+  return {
+    pieces: acceptPieces(finalDesign, built),
+    texturedCharacter: built.texturedCharacter,
+    pose: clamped,
+  };
 });
 
 ipcMain.handle(IPC.searchProps, (_event, query: string, start: number): ReturnType<Armory2StlApi['searchProps']> =>

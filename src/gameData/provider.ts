@@ -12,7 +12,7 @@ export interface GameDataProvider {
   listRaces(): Promise<PlayableRace[]>;
   /** List every customization option and choice for a playable race and body type. */
   listCustomizations(raceId: number, bodyType: BodyType): Promise<CustomizationOption[]>;
-  /** Assemble a Character standing in frame 0 of Stand. Reject unavailable choices with errors naming the missing IDs. */
+  /** Assemble a Character in bind pose (before any Pose). Reject unavailable choices with errors naming the missing IDs. */
   assembleCharacter(character: Character): Promise<GameModel>;
   searchProps(query: string, start?: number): Promise<PropSearch>;
   loadProp(id: number): Promise<GameModel>;
@@ -65,6 +65,8 @@ export interface GameModel {
   attachments: Attachment[];
   /** Top-down RGBA textures used by the textured view and alpha cut-out remeshing. Never included in print exports. */
   textures?: GameModelTexture[];
+  /** Lazily load per-bone animation tracks for an animation ID (including external .anim files). */
+  loadAnimationTracks?(animationId: number): Promise<Array<BoneAnimationTrack | undefined>>;
 }
 
 /**
@@ -127,12 +129,43 @@ export interface Bone {
   pivot: Vec3;
 }
 
+export type TrackInterpolation = 'step' | 'linear';
+
+export interface KeyframeTrack<T> {
+  interpolation: TrackInterpolation;
+  /** Keyframe timestamps in milliseconds. */
+  timestamps: number[];
+  /** Keyframe values aligned with timestamps. */
+  values: T[];
+  /** When positive, sample time loops modulo this duration (M2 global sequence). */
+  loopDurationMs?: number;
+}
+
+/** Unit quaternion [x, y, z, w]. */
+export type Quat = [number, number, number, number];
+
+/** Per-bone animation channels in Game Model space (yards, Z up, -Y forward). */
+export interface BoneAnimationTrack {
+  translation?: KeyframeTrack<Vec3>;
+  rotation?: KeyframeTrack<Quat>;
+  scale?: KeyframeTrack<Vec3>;
+  /** Static scale from Stand (sequence 0) used when this animation omits a scale track. */
+  fallbackScale?: Vec3;
+}
+
 export interface AnimationClip {
   /** AnimationData ID, e.g. 0 for Stand. */
   id: number;
   name: string;
   durationMs: number;
+  /** True when the animation's keyframes live in an external .anim file. */
+  external?: boolean;
+  /** Inline per-bone tracks (indexed by skeleton bone index), when already in memory. */
+  tracks?: Array<BoneAnimationTrack | undefined>;
 }
+
+/** Lightweight clip metadata sent across IPC to the Pose editor. */
+export type AnimationClipSummary = Pick<AnimationClip, 'id' | 'name' | 'durationMs' | 'external'>;
 
 export interface Attachment {
   /** Attachment ID, e.g. 0 for MountMain/Shield, 1 for HandRight. */

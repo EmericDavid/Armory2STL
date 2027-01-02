@@ -3,11 +3,12 @@ import { BASE_SEGMENTS, baseRim, findBaseSize, fitsBaseTop, suggestBaseSize, typ
 import { BASE, figureSeatHeight, type Design } from './design';
 import { applyNameOnPlate } from './nameOnPlate';
 import { attachPlug, cutSocket, figurePlugs, offsetPlugProfile, PLUG_PROFILE, socketBacking, type SocketSeat } from './plug';
+import { poseGameModel, summarizeAnimations } from './pose';
 import { COARSER_DETAIL } from './remeshSettings';
 import { exteriorOf, hasCoincidentVertices, loadManifold, partCount } from '../geometry/manifold';
 import type { FitTestPieces, PrintPieces, Solid } from '../geometry/solid';
 import { solidify } from '../geometry/solidify';
-import type { GameDataProvider, GameModel, GameModelTexture, SurfaceMesh } from '../gameData/provider';
+import type { AnimationClipSummary, GameDataProvider, GameModel, GameModelTexture, SurfaceMesh } from '../gameData/provider';
 
 /** Preview-only geometry and RGBA textures for the textured view. Never exported. */
 export interface TexturedCharacter {
@@ -25,6 +26,8 @@ export interface BuiltPieces extends PreviewPieces {
   sockets: SocketSeat[];
   /** Preview-only Character meshes and composited textures for the textured view. */
   texturedCharacter: TexturedCharacter;
+  /** Animations available on the assembled Character. */
+  animations: AnimationClipSummary[];
 }
 
 function toTexturedCharacter(gameModel: GameModel): TexturedCharacter {
@@ -51,6 +54,19 @@ function seatFootprint(socket: SocketSeat): SimplePolygon {
 export type PieceStage = 'figure' | 'base';
 
 /**
+ * Pose a Character without solidifying it, for responsive textured scrubbing.
+ * Uses the exact same posing path as buildPieces and export.
+ */
+export async function buildTexturedPose(
+  design: Pick<Design, 'character' | 'pose'>,
+  gameData: GameDataProvider,
+): Promise<TexturedCharacter> {
+  const gameModel = await gameData.assembleCharacter(design.character);
+  const posed = await poseGameModel(gameModel, design.pose);
+  return toTexturedCharacter(posed);
+}
+
+/**
  * Turns a Design into its two printable pieces, in millimetres, Z up: the
  * Base resting on z = 0, centred on the origin, and the Figure seated on
  * the Base, a Prop or a Pillar.
@@ -61,8 +77,9 @@ export async function buildPieces(
   onStage?.('figure');
   const wasm = await loadManifold();
   const gameModel = await gameData.assembleCharacter(design.character);
+  const posed = await poseGameModel(gameModel, design.pose);
   const { placement, printScale, remesh } = design;
-  const figure = solidify(wasm, gameModel, printScale, remesh);
+  const figure = solidify(wasm, posed, printScale, remesh);
   const topMm = figureSeatHeight(placement);
   const rotated = figure.rotate(0, 0, placement.rotationDeg);
   const standing = rotated.translate(placement.xMm, placement.yMm, topMm - figure.boundingBox().min[2]);
@@ -79,7 +96,13 @@ export async function buildPieces(
       const sizeId = design.base.sizeId ?? suggested.id;
       const base = assembleBase(wasm, sizeId, design.base.nameOnPlate, sockets, props);
       return {
-        base, figure: figureSolid, sockets, suggested, figureSeatMm: topMm, texturedCharacter: toTexturedCharacter(gameModel),
+        base,
+        figure: figureSolid,
+        sockets,
+        suggested,
+        figureSeatMm: topMm,
+        texturedCharacter: toTexturedCharacter(posed),
+        animations: summarizeAnimations(gameModel.animations),
       };
     });
   } finally {

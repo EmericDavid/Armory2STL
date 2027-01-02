@@ -2,8 +2,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Ray, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { PLAIN_RIM } from '../core/design';
+import { DEFAULT_POSE, PLAIN_RIM } from '../core/design';
 import { exportStlZip } from '../core/exportStlZip';
+import { poseGameModel } from '../core/pose';
 import { DEFAULT_PRINT_SCALE } from '../core/printScale';
 import { DEFAULT_REMESH } from '../core/remeshSettings';
 import { bounds, isWatertight, readBinaryStl, readZip, shellCount, type StlMesh, volume } from '../testSupport/printFiles';
@@ -189,11 +190,17 @@ describe.skipIf(!install)('local retail game data', () => {
     const nelfB = await gameData.assembleCharacter({ raceId: 4, bodyType: 0, choices: [ears.choices[1]!.id] });
     expect(sameGeometry(nelfA, nelfB)).toBe(false);
 
-    // Conditional model swap: Upright Orc (Orc Body 1)
+    // Conditional model swap: Upright Orc (Orc Body 1) stands taller once posed in Stand frame 0.
     const orcOptions = await gameData.listCustomizations(2, 0);
     const upright = orcOptions.find(opt => opt.name === 'Upright')!;
-    const hunchedOrc = await gameData.assembleCharacter({ raceId: 2, bodyType: 0, choices: [upright.choices[0]!.id] });
-    const uprightOrc = await gameData.assembleCharacter({ raceId: 2, bodyType: 0, choices: [upright.choices[1]!.id] });
+    const hunchedOrc = await poseGameModel(
+      await gameData.assembleCharacter({ raceId: 2, bodyType: 0, choices: [upright.choices[0]!.id] }),
+      DEFAULT_POSE,
+    );
+    const uprightOrc = await poseGameModel(
+      await gameData.assembleCharacter({ raceId: 2, bodyType: 0, choices: [upright.choices[1]!.id] }),
+      DEFAULT_POSE,
+    );
     expect(maxZ(uprightOrc)).toBeGreaterThan(maxZ(hunchedOrc) + 0.15);
 
     // Skinned customization model (Mechagnome Body 1 Arm Upgrade)
@@ -213,6 +220,7 @@ describe.skipIf(!install)('local retail game data', () => {
     // Watertight standing Figure export
     const files = await exportStlZip({
       character: { raceId: 1, bodyType: 0, choices: [hair.choices[2]!.id, beard.choices[2]!.id] },
+      pose: DEFAULT_POSE,
       base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
       printScale: DEFAULT_PRINT_SCALE,
       placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
@@ -243,6 +251,7 @@ describe.skipIf(!install)('local retail game data', () => {
         : assembled;
       const files = await exportStlZip({
         character: { raceId: 1, bodyType: 0, choices: [] },
+        pose: DEFAULT_POSE,
         base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
         printScale: DEFAULT_PRINT_SCALE,
         placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
@@ -266,21 +275,22 @@ describe.skipIf(!install)('local retail game data', () => {
       return (hits & 1) === 1;
     };
 
-    const verifyCardCutouts = (
+    const verifyCardCutouts = async (
       assembled: Awaited<ReturnType<typeof gameData.assembleCharacter>>,
       cutout: StlMesh,
       slab: StlMesh,
       targetTextureType: number,
     ) => {
+      const posed = await poseGameModel(assembled, DEFAULT_POSE);
       let rawMinZ = Infinity;
-      for (const mesh of assembled.meshes) {
+      for (const mesh of posed.meshes) {
         for (let i = 2; i < mesh.positions.length; i += 3) rawMinZ = Math.min(rawMinZ, mesh.positions[i]!);
       }
       // Standing Figure rests at z = 4 mm after thickening its lowest point by 1.5 voxels (0.15 mm).
       const zShift = 4 - (rawMinZ * DEFAULT_PRINT_SCALE - 0.15);
       const transparentSamples: Vector3[] = [];
       const opaqueSamples: Vector3[] = [];
-      const mesh = assembled.meshes[0]!;
+      const mesh = posed.meshes[0]!;
       for (const group of mesh.materialGroups ?? []) {
         if (!group.alphaTest) continue;
         const tex = assembled.textures?.[group.textureIndex];
@@ -325,7 +335,7 @@ describe.skipIf(!install)('local retail game data', () => {
     expect(isWatertight(dwarfCutout)).toBe(true);
     expect(shellCount(dwarfCutout)).toBe(1);
     expect(volume(dwarfCutout)).toBeLessThan(volume(dwarfSlab) - 3);
-    verifyCardCutouts(dwarf, dwarfCutout, dwarfSlab, 6);
+    await verifyCardCutouts(dwarf, dwarfCutout, dwarfSlab, 6);
 
     // Night Elf Body 2 woven hair vines use ALPHA_KEY (textureType 10) with cutout leaf cards.
     const nelfOpts = await gameData.listCustomizations(4, 1);
@@ -338,7 +348,7 @@ describe.skipIf(!install)('local retail game data', () => {
     expect(isWatertight(nelfCutout)).toBe(true);
     expect(shellCount(nelfCutout)).toBe(1);
     expect(volume(nelfCutout)).toBeLessThan(volume(nelfSlab) - 5);
-    verifyCardCutouts(nelf, nelfCutout, nelfSlab, 10);
+    await verifyCardCutouts(nelf, nelfCutout, nelfSlab, 10);
 
     // Goblin Body 1 has an ALPHA_KEY submesh whose fine alpha fringe must still stay one watertight solid.
     const goblin = await gameData.assembleCharacter({ raceId: 9, bodyType: 0, choices: [] });
@@ -368,6 +378,7 @@ describe.skipIf(!install)('local retail game data', () => {
     const prop = { id: results[0]!.id, xMm: 10, yMm: 0, rotationDeg: 0, scale };
     const design = {
       character: { raceId: 1, bodyType: 0 as const, choices: [] },
+      pose: DEFAULT_POSE,
       base: { nameOnPlate: PLAIN_RIM, sizeId: 'round-32' as const, props: [prop] },
       printScale: DEFAULT_PRINT_SCALE,
       placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
@@ -397,5 +408,81 @@ describe.skipIf(!install)('local retail game data', () => {
       const slabBase = readBinaryStl(readZip(slabFiles).get('Base.stl')!);
       expect(volume(base)).toBeLessThan(volume(slabBase) - 0.5);
     }
+  });
+
+  it('lists named animations including external .anim files and samples frames from several real animations', { timeout: 120_000 }, async () => {
+    const maxDisplacement = (
+      a: Awaited<ReturnType<typeof poseGameModel>>,
+      b: Awaited<ReturnType<typeof poseGameModel>>,
+    ) => {
+      let best = 0;
+      for (let m = 0; m < a.meshes.length; m++) {
+        const pa = a.meshes[m]!.positions;
+        const pb = b.meshes[m]!.positions;
+        for (let i = 0; i < pa.length; i += 3) {
+          const d = Math.hypot(pa[i]! - pb[i]!, pa[i + 1]! - pb[i + 1]!, pa[i + 2]! - pb[i + 2]!);
+          if (d > best) best = d;
+        }
+      }
+      return best;
+    };
+
+    const human = await gameData.assembleCharacter({ raceId: 1, bodyType: 0, choices: [] });
+    const byName = new Map(human.animations.map((anim) => [anim.name, anim]));
+    expect(byName.get('Stand')).toBeDefined();
+    expect(byName.get('Walk')).toBeDefined();
+    expect(byName.get('Attack1H')).toBeDefined();
+    expect(byName.get('EmoteWave')?.external).toBe(true);
+    expect(byName.get('EmoteBow')?.external).toBe(true);
+    expect(byName.get('EmoteDance')?.external).toBe(true);
+
+    const stand0 = await poseGameModel(human, DEFAULT_POSE);
+    for (const animName of ['Walk', 'Attack1H', 'EmoteWave', 'EmoteBow', 'EmoteDance'] as const) {
+      const clip = byName.get(animName)!;
+      expect(clip.durationMs, animName).toBeGreaterThan(0);
+      const start = await poseGameModel(human, { animationId: clip.id, frameTimeMs: 0 });
+      const mid = await poseGameModel(human, { animationId: clip.id, frameTimeMs: Math.round(clip.durationMs / 2) });
+      const late = await poseGameModel(human, { animationId: clip.id, frameTimeMs: Math.round(clip.durationMs * 0.75) });
+      for (const sample of [start, mid, late]) {
+        for (const mesh of sample.meshes) {
+          expect(mesh.positions.every(Number.isFinite), `${animName} finite`).toBe(true);
+        }
+      }
+      // Mid-frame moves vertices relative to Stand frame 0 and relative to frame 0 of the same clip.
+      expect(maxDisplacement(stand0, mid), `${animName} vs Stand`).toBeGreaterThan(0.1);
+      expect(Math.max(maxDisplacement(start, mid), maxDisplacement(start, late)), `${animName} motion`).toBeGreaterThan(0.05);
+    }
+
+    // Export a real Character frozen in an external animation (EmoteWave mid-frame) as a watertight Figure.
+    const wave = byName.get('EmoteWave')!;
+    const wavePose = { animationId: wave.id, frameTimeMs: Math.round(wave.durationMs / 2) };
+    const wavePosed = await poseGameModel(human, wavePose);
+    const waveFiles = await exportStlZip({
+      character: { raceId: 1, bodyType: 0, choices: [] },
+      pose: wavePose,
+      base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
+      printScale: DEFAULT_PRINT_SCALE,
+      placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },
+      clearanceMm: 0.15,
+      remesh: DEFAULT_REMESH,
+    }, gameData);
+    const waveFigure = readBinaryStl(readZip(waveFiles).get('Figure.stl')!);
+    expect(isWatertight(waveFigure)).toBe(true);
+    expect(shellCount(waveFigure)).toBe(1);
+    const posedBounds = bounds({ vertices: Array.from(wavePosed.meshes[0]!.positions), triangles: [] });
+    const exportedHeight = bounds(waveFigure).max[2] - 4;
+    const expectedHeight = (posedBounds.max[2] - posedBounds.min[2]) * DEFAULT_PRINT_SCALE;
+    expect(exportedHeight).toBeCloseTo(expectedHeight, 0);
+
+    // Child + parent .skel character (Upright Orc) also samples external animations cleanly.
+    const orcOptions = await gameData.listCustomizations(2, 0);
+    const upright = orcOptions.find((opt) => opt.name === 'Upright')!;
+    const uprightOrc = await gameData.assembleCharacter({ raceId: 2, bodyType: 0, choices: [upright.choices[1]!.id] });
+    const orcWave = uprightOrc.animations.find((anim) => anim.name === 'EmoteWave')!;
+    expect(orcWave.external).toBe(true);
+    const orcStand = await poseGameModel(uprightOrc, DEFAULT_POSE);
+    const orcWaveMid = await poseGameModel(uprightOrc, { animationId: orcWave.id, frameTimeMs: Math.round(orcWave.durationMs / 2) });
+    expect(orcWaveMid.meshes.every((m) => m.positions.every(Number.isFinite))).toBe(true);
+    expect(maxDisplacement(orcStand, orcWaveMid)).toBeGreaterThan(0.1);
   });
 });

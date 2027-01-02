@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeGameDataProvider } from '../gameData/fakeProvider';
 import { readZip } from '../testSupport/printFiles';
-import { PLAIN_RIM, type Design } from './design';
+import { DEFAULT_POSE, PLAIN_RIM, type Design } from './design';
 import { loadDesign, serializeDesign } from './designFile';
 import { exportStlZip } from './exportStlZip';
 import { DEFAULT_PRINT_SCALE, printScaleForHumanMaleHeight } from './printScale';
@@ -11,6 +11,7 @@ const legacyBase = { sizeId: 'oval-60x35', props: [prop] } as const;
 const legacyCharacter = { raceId: 1, bodyType: 1 } as const;
 const design: Design = {
   character: { raceId: 1, bodyType: 1, choices: [1002, 1012] },
+  pose: { animationId: 4, frameTimeMs: 250 },
   base: { sizeId: 'oval-60x35', props: [prop], nameOnPlate: { text: 'Brígida', style: 'raised' } },
   placement: { xMm: -3, yMm: 1.25, rotationDeg: 37, liftMm: 8 },
   clearanceMm: 0.23,
@@ -46,6 +47,13 @@ describe('saving, loading and exporting a Design', { timeout: 15_000 }, () => {
       .rejects.toThrow(/choice ID 99999/);
   });
 
+  it('identifies an unavailable animation ID instead of silently falling back', async () => {
+    const unavailablePose: Design = { ...design, pose: { animationId: 9999, frameTimeMs: 100 } };
+
+    await expect(loadDesign(serializeDesign(unavailablePose), createFakeGameDataProvider()))
+      .rejects.toThrow(/Animation ID 9999/);
+  });
+
   it('preserves an automatic Base choice (null) across save and reload', async () => {
     const autoBase: Design = { ...design, base: { sizeId: null, props: [], nameOnPlate: PLAIN_RIM } };
     const loaded = await loadDesign(serializeDesign(autoBase), createFakeGameDataProvider());
@@ -61,16 +69,18 @@ describe('saving, loading and exporting a Design', { timeout: 15_000 }, () => {
         nameOnPlate: { ...design.base.nameOnPlate, outlines: ['synthetic'] },
       },
       character: { ...design.character, texture: 'synthetic texture' },
+      pose: { ...design.pose, matrices: [1, 0, 0, 0] },
       printScale: design.printScale,
       geometry: [0, 0, 0],
     };
 
     expect(JSON.parse(serializeDesign(designWithAssets))).toEqual({
-      version: 9,
+      version: 10,
       placement: design.placement,
       clearanceMm: 0.23,
       remesh: { voxelMm: 0.075, smoothing: true },
       character: { raceId: 1, bodyType: 1, choices: [1002, 1012] },
+      pose: { animationId: 4, frameTimeMs: 250 },
       base: design.base,
       printScale: design.printScale,
     });
@@ -152,6 +162,7 @@ describe('saving, loading and exporting a Design', { timeout: 15_000 }, () => {
     expect(loaded.design).toEqual({
       ...design,
       character: { ...legacyCharacter, choices: [] },
+      pose: DEFAULT_POSE,
       base: { ...design.base, nameOnPlate: PLAIN_RIM },
       placement: { ...design.placement, liftMm: 0 },
       remesh: { voxelMm: 0.1, smoothing: false },
@@ -178,6 +189,27 @@ describe('saving, loading and exporting a Design', { timeout: 15_000 }, () => {
     const file = JSON.stringify({ ...design, version: 8, placement: { xMm, yMm, rotationDeg } });
     const loaded = await loadDesign(file, createFakeGameDataProvider());
     expect(loaded.design.placement).toEqual({ xMm, yMm, rotationDeg, liftMm: 0 });
+    expect(loaded.design.pose).toEqual(DEFAULT_POSE);
+  });
+
+  it('opens version 9 in frame 0 of Stand', async () => {
+    const { pose: _omitted, ...v9 } = design;
+    const file = JSON.stringify({ ...v9, version: 9 });
+    const loaded = await loadDesign(file, createFakeGameDataProvider());
+    expect(loaded.design.pose).toEqual(DEFAULT_POSE);
+  });
+
+  it.each([
+    undefined,
+    null,
+    { animationId: -1, frameTimeMs: 0 },
+    { animationId: 1.5, frameTimeMs: 0 },
+    { animationId: '0', frameTimeMs: 0 },
+    { animationId: 0, frameTimeMs: -1 },
+    { animationId: 0, frameTimeMs: '100' },
+  ])('rejects invalid Pose %o before building the preview', async (pose) => {
+    const file = JSON.stringify({ ...design, version: 10, pose });
+    await expect(loadDesign(file, createFakeGameDataProvider())).rejects.toThrow(/Pose/);
   });
 
   it.each([undefined, -1, null, '8'])('rejects invalid Figure lift %o', async (liftMm) => {
@@ -199,11 +231,11 @@ describe('saving, loading and exporting a Design', { timeout: 15_000 }, () => {
     },
   );
 
-  it.each([0, 10])('explains why format version %i cannot be opened', async (version) => {
+  it.each([0, 11])('explains why format version %i cannot be opened', async (version) => {
     const file = JSON.stringify({ version, ...design });
 
     await expect(loadDesign(file, createFakeGameDataProvider()))
-      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 9.`);
+      .rejects.toThrow(`Unsupported Design format version ${version}. This app supports versions 1 to 10.`);
   });
 
   it.each([undefined, { voxelMm: 0.01, smoothing: false }, { voxelMm: 0.1, smoothing: 'false' }])(

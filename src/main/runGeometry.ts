@@ -45,7 +45,7 @@ export function runGeometry<K extends keyof GeometryOperations>(
       }
       const message = 'The geometry process ended before completing the request.';
       const remeshing = operation !== 'searchProps' && operation !== 'exportFitTest'
-        && operation !== 'listRaces' && operation !== 'listCustomizations';
+        && operation !== 'listRaces' && operation !== 'listCustomizations' && operation !== 'previewPose';
       reject(new Error(remeshing ? `${message} It may have run out of memory. ${COARSER_DETAIL}` : message));
     };
     active.once('exit', onLost);

@@ -1,6 +1,6 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { expect, it, vi } from 'vitest';
-import { PLAIN_RIM, type Design } from './design';
+import { DEFAULT_POSE, PLAIN_RIM, type Design } from './design';
 import { exportPrintFiles } from './exportPrintFiles';
 import { DEFAULT_PRINT_SCALE } from './printScale';
 import { DEFAULT_REMESH } from './remeshSettings';
@@ -9,6 +9,7 @@ import { bounds, isWatertight, readBinaryStl, readZip, shellCount, volume } from
 
 const design: Design = {
   character: { raceId: 1, bodyType: 0, choices: [] },
+  pose: DEFAULT_POSE,
   base: { nameOnPlate: PLAIN_RIM, sizeId: null, props: [] },
   printScale: DEFAULT_PRINT_SCALE,
   placement: { xMm: 0, yMm: 0, rotationDeg: 0, liftMm: 0 },

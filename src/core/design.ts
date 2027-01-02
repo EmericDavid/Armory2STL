@@ -9,6 +9,7 @@ import type { RemeshSettings } from './remeshSettings';
  */
 export interface Design {
   character: Character;
+  pose: Pose;
   base: {
     /** Standard Base preset ID, or null to follow the automatic size suggestion. */
     sizeId: BaseSizeId | null;
@@ -22,6 +23,16 @@ export interface Design {
   clearanceMm: number;
   remesh: RemeshSettings;
 }
+
+/** Frozen stance of a Character: an animation ID and frame time in milliseconds. */
+export interface Pose {
+  /** AnimationData ID, e.g. 0 for Stand. */
+  animationId: number;
+  /** Frame time in milliseconds from the start of the animation. */
+  frameTimeMs: number;
+}
+
+export const DEFAULT_POSE: Pose = { animationId: 0, frameTimeMs: 0 };
 
 /** Shared vertical profile of every standard Base, in millimetres. */
 export const BASE = BASE_PROFILE;

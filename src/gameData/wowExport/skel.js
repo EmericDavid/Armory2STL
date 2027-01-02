@@ -25,6 +25,8 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+import { animationName } from './animMapper.js';
+
 const CHUNK_SKB1 = 0x31424B53;
 const CHUNK_SKPD = 0x44504B53;
 const CHUNK_SKS1 = 0x31534B53;
@@ -50,13 +52,6 @@ const CRC_BONE_NAMES = {
 	1475065404: 'CalfL', 3775641732: 'KneeR', 2917436255: 'CalfR', 453281255: 'KneeL',
 	310207871: 'SpineUp', 1236608114: 'Belly', 1756834604: 'HipL', 2461537871: 'HipR',
 };
-
-const IDENTITY_MAT4 = new Float32Array([
-	1, 0, 0, 0,
-	0, 1, 0, 0,
-	0, 0, 1, 0,
-	0, 0, 0, 1,
-]);
 
 export function boneName(boneID, index, crc) {
 	if (boneID in KEY_BONE_NAMES)
@@ -360,121 +355,215 @@ function resolveAlias(animations, index) {
 }
 
 /**
- * Evaluate world bone matrices for the first frame (t = 0) of the Stand animation (ID 0).
- * Loads an external .anim file if Stand is not stored inline.
+ * Rotate native M2 Z-up (+X forward, +Y left, +Z up) by -90 deg around Z
+ * into print/preview Z-up (-Y forward, +X left, +Z up).
+ * @param {[number, number, number]} vec
+ * @returns {[number, number, number]}
  */
-export async function evaluateStandFrame0(getFile, rig) {
-	const { bones, animSource, childSkel, isChunkedAnim } = rig;
-	const boneCount = bones.length;
-	const matrices = new Float32Array(boneCount * 16);
-	for (let i = 0; i < boneCount; i++)
-		matrices.set(IDENTITY_MAT4, i * 16);
-	if (boneCount === 0)
-		return matrices;
+export function faceFront([x, y, z]) {
+	return [y, -x, z];
+}
 
-	// Pick Stand (id 0, variation 0), checking child skeleton overrides that carry bones first.
-	let source = animSource;
-	let animIndex = -1;
-	if (childSkel?.bones?.length && childSkel?.animations?.length) {
-		animIndex = childSkel.animations.findIndex(a => a.id === 0 && a.variationIndex === 0);
-		if (animIndex >= 0)
-			source = childSkel;
-	}
-	if (animIndex < 0 && animSource.animations?.length) {
-		animIndex = animSource.animations.findIndex(a => a.id === 0 && a.variationIndex === 0);
-		if (animIndex < 0)
-			animIndex = animSource.animations.findIndex(a => a.id === 0);
-	}
-	if (animIndex < 0)
-		return matrices;
+function faceFrontQuat([x, y, z, w]) {
+	return [y, -x, z, w];
+}
 
-	const animBones = source.bones?.length ? source.bones : bones;
-	const resolvedIndex = resolveAlias(source.animations, animIndex);
-	const anim = source.animations[resolvedIndex];
-	if (anim && (anim.flags & 0x20) === 0 && source.animFileIDs?.length) {
-		const entry = source.animFileIDs.find(e => e.animID === anim.id && e.subAnimID === anim.variationIndex);
-		if (entry && entry.fileDataID > 0) {
-			try {
-				const raw = await getFile(entry.fileDataID);
-				const animBuf = parseAnimData(raw, isChunkedAnim);
-				for (const bone of animBones) {
-					patchTrack(bone.translation, resolvedIndex, animBuf);
-					patchTrack(bone.rotation, resolvedIndex, animBuf);
-					patchTrack(bone.scale, resolvedIndex, animBuf);
-				}
-			} catch {
-				// Leave missing external .anim at bind pose rather than failing assembly.
-			}
-		}
-	}
+function faceFrontScale([x, y, z]) {
+	return [y, x, z];
+}
 
-	const calculated = new Uint8Array(boneCount);
-	const local = new Float32Array(16);
-	const tmp = new Float32Array(16);
-	const step = new Float32Array(16);
+function collectPrimarySequences(rig) {
+	const byId = new Map();
 
-	function trackValueAt0(track, seqIdx) {
-		if (!track?.values?.length)
-			return null;
-		const idx = track.globalSeq >= 0 ? 0 : seqIdx;
-		const vals = track.values[idx];
-		if (!vals?.length)
-			return null;
-		return vals[0];
-	}
-
-	function calcBone(idx) {
-		if (calculated[idx])
+	const addFrom = (source, allowReplace) => {
+		const list = source?.animations;
+		if (!list?.length)
 			return;
-		calculated[idx] = 1;
-		const bone = bones[idx];
-		const parentIdx = bone.parentBone;
-		if (parentIdx >= 0 && parentIdx < boneCount && calculated[parentIdx] !== 1)
-			calcBone(parentIdx);
-
-		const animBone = animBones[idx];
-		const t = trackValueAt0(animBone?.translation, resolvedIndex);
-		const r = trackValueAt0(animBone?.rotation, resolvedIndex);
-		const s = trackValueAt0(animBone?.scale, resolvedIndex);
-
-		local.set(IDENTITY_MAT4);
-		if (t || r || s) {
-			const [px, py, pz] = bone.pivot;
-			mat4FromTranslation(local, px, py, pz);
-			if (t) {
-				mat4FromTranslation(step, t[0], t[1], t[2]);
-				mat4Multiply(tmp, local, step);
-				local.set(tmp);
-			}
-			if (r) {
-				mat4FromQuat(step, r[0], r[1], r[2], r[3]);
-				mat4Multiply(tmp, local, step);
-				local.set(tmp);
-			}
-			if (s) {
-				mat4FromScale(step, s[0], s[1], s[2]);
-				mat4Multiply(tmp, local, step);
-				local.set(tmp);
-			}
-			mat4FromTranslation(step, -px, -py, -pz);
-			mat4Multiply(tmp, local, step);
-			local.set(tmp);
+		const bestInSource = new Map();
+		for (let i = 0; i < list.length; i++) {
+			const anim = list[i];
+			const prev = bestInSource.get(anim.id);
+			if (!prev || anim.variationIndex < prev.anim.variationIndex)
+				bestInSource.set(anim.id, { anim, source, index: i });
 		}
-
-		const ofs = idx * 16;
-		if (parentIdx >= 0 && parentIdx < boneCount && calculated[parentIdx] === 2) {
-			const parentOfs = parentIdx * 16;
-			mat4Multiply(matrices.subarray(ofs, ofs + 16), matrices.subarray(parentOfs, parentOfs + 16), local);
-		} else {
-			matrices.set(local, ofs);
+		for (const [id, entry] of bestInSource) {
+			const existing = byId.get(id);
+			if (!existing || (allowReplace && entry.anim.variationIndex <= existing.anim.variationIndex))
+				byId.set(id, entry);
 		}
-		calculated[idx] = 2;
+	};
+
+	addFrom(rig.animSource, false);
+	if (rig.childSkel?.bones?.length && rig.childSkel?.animations?.length)
+		addFrom(rig.childSkel, true);
+
+	return byId;
+}
+
+/**
+ * List the unique animations available on a rig, naming them via AnimMapper and
+ * marking those stored in external .anim files. Child skeleton overrides replace
+ * parent entries with the same animation ID.
+ * @returns {import('../provider').AnimationClip[]}
+ */
+export function listRigAnimations(rig) {
+	const byId = collectPrimarySequences(rig);
+	const clips = [];
+	for (const { anim, source, index } of byId.values()) {
+		const resolvedIdx = resolveAlias(source.animations, index);
+		const resolved = source.animations[resolvedIdx] ?? anim;
+		clips.push({
+			id: anim.id,
+			name: animationName(anim.id),
+			durationMs: resolved.duration || anim.duration,
+			external: (resolved.flags & 0x20) === 0,
+		});
+	}
+	clips.sort((a, b) => {
+		if (a.id === 0 && b.id !== 0) return -1;
+		if (b.id === 0 && a.id !== 0) return 1;
+		return a.name.localeCompare(b.name, 'en') || (a.id - b.id);
+	});
+	return clips;
+}
+
+async function ensureSequenceLoaded(getFile, source, animIndex, isChunkedAnim) {
+	const anim = source.animations?.[animIndex];
+	if (!anim || (anim.flags & 0x20) !== 0)
+		return;
+	source._patchedAnims ??= new Set();
+	if (source._patchedAnims.has(animIndex))
+		return;
+	source._animLoads ??= new Map();
+	const pending = source._animLoads.get(animIndex);
+	if (pending) {
+		await pending;
+		return;
 	}
 
-	for (let i = 0; i < boneCount; i++)
-		calcBone(i);
+	const load = (async () => {
+		const entry = source.animFileIDs?.find(e => e.animID === anim.id && e.subAnimID === anim.variationIndex);
+		if (entry && entry.fileDataID > 0) {
+			const raw = await getFile(entry.fileDataID);
+			const animBuf = parseAnimData(raw, isChunkedAnim);
+			const animBones = source.bones || [];
+			for (const bone of animBones) {
+				patchTrack(bone.translation, animIndex, animBuf);
+				patchTrack(bone.rotation, animIndex, animBuf);
+				patchTrack(bone.scale, animIndex, animBuf);
+			}
+		}
+		source._patchedAnims.add(animIndex);
+	})();
 
-	return matrices;
+	source._animLoads.set(animIndex, load);
+	try {
+		await load;
+	} finally {
+		source._animLoads.delete(animIndex);
+	}
+}
+
+function extractTrack(track, seqIdx, globalLoops, convert) {
+	if (!track?.timestamps?.length || !track?.values?.length)
+		return undefined;
+	const isGlobal = track.globalSeq >= 0;
+	const idx = isGlobal ? 0 : seqIdx;
+	const timestamps = track.timestamps[idx];
+	const values = track.values[idx];
+	if (!timestamps?.length || !values?.length)
+		return undefined;
+	const out = {
+		interpolation: track.interpolation === 0 ? 'step' : 'linear',
+		timestamps,
+		values: values.map(convert),
+	};
+	if (isGlobal) {
+		const loop = globalLoops?.[track.globalSeq];
+		if (loop > 0)
+			out.loopDurationMs = loop;
+	}
+	return out;
+}
+
+/**
+ * Lazily load and convert per-bone animation tracks for an animation ID into
+ * Game Model space (yards, Z up, -Y forward), reading external .anim files on
+ * demand and caching both the raw .anim patch and the converted tracks.
+ * @returns {Promise<Array<import('../provider').BoneAnimationTrack | undefined>>}
+ */
+export async function loadRigAnimationTracks(getFile, rig, animationId) {
+	rig._trackCache ??= new Map();
+	const cached = rig._trackCache.get(animationId);
+	if (cached)
+		return cached;
+
+	const primarySequences = collectPrimarySequences(rig);
+	const entry = primarySequences.get(animationId);
+	if (!entry)
+		throw new Error(`Animation ID ${animationId} is missing from this Character.`);
+
+	const { source, index } = entry;
+	const resolvedIndex = resolveAlias(source.animations, index);
+	await ensureSequenceLoaded(getFile, source, resolvedIndex, rig.isChunkedAnim);
+
+	const standEntry = primarySequences.get(0);
+	const standSource = standEntry?.source ?? null;
+	const standResolved = standEntry ? resolveAlias(standSource.animations, standEntry.index) : -1;
+	const sameAsStand = standSource === source && standResolved === resolvedIndex;
+	if (standSource && standResolved >= 0 && !sameAsStand) {
+		try {
+			await ensureSequenceLoaded(getFile, standSource, standResolved, rig.isChunkedAnim);
+		} catch {
+			// Ignore missing external Stand when only checking optional scale fallback.
+		}
+	}
+
+	const animBones = source.bones?.length ? source.bones : rig.bones;
+	const standBones = standSource ? (standSource.bones?.length ? standSource.bones : rig.bones) : null;
+	const globalLoops = source.globalLoops || [];
+	const tracks = new Array(rig.bones.length);
+
+	for (let i = 0; i < rig.bones.length; i++) {
+		const animBone = animBones[i];
+		if (!animBone)
+			continue;
+		const translation = extractTrack(animBone.translation, resolvedIndex, globalLoops, faceFront);
+		const rotation = extractTrack(animBone.rotation, resolvedIndex, globalLoops, faceFrontQuat);
+		const scale = extractTrack(animBone.scale, resolvedIndex, globalLoops, faceFrontScale);
+		let fallbackScale;
+		if (!scale && standBones && standResolved >= 0 && !sameAsStand) {
+			const standBone = standBones[i];
+			if (standBone?.scale?.globalSeq < 0) {
+				const standVals = standBone.scale.values?.[standResolved];
+				if (standVals?.length)
+					fallbackScale = faceFrontScale(standVals[0]);
+			}
+		}
+		if (translation || rotation || scale || fallbackScale) {
+			const boneTrack = {};
+			if (translation) boneTrack.translation = translation;
+			if (rotation) boneTrack.rotation = rotation;
+			if (scale) boneTrack.scale = scale;
+			if (fallbackScale) boneTrack.fallbackScale = fallbackScale;
+			tracks[i] = boneTrack;
+		}
+	}
+
+	rig._trackCache.set(animationId, tracks);
+	return tracks;
+}
+
+/**
+ * Remap a skinned collection model's bone indices onto the Character's skeleton.
+ */
+export function remapBoneIndices(boneIndices, boneRemap) {
+	const out = new Uint16Array(boneIndices.length);
+	for (let i = 0; i < boneIndices.length; i++) {
+		const rawIdx = boneIndices[i];
+		out[i] = rawIdx < boneRemap.length ? boneRemap[rawIdx] : rawIdx;
+	}
+	return out;
 }
 
 /**
@@ -509,102 +598,4 @@ export function buildBoneRemap(collectionBones, charBones) {
 		remap[i] = found >= 0 ? found : Math.min(i, Math.max(0, charBones.length - 1));
 	}
 	return remap;
-}
-
-/**
- * Bake world bone matrices into vertex positions, returning a new Float32Array.
- */
-export function skinVertices(positions, boneIndices, boneWeights, boneMatrices, boneRemap = null) {
-	const vertexCount = positions.length / 3;
-	const out = new Float32Array(positions.length);
-	const remappedIndices = boneRemap ? new Uint16Array(boneIndices.length) : boneIndices;
-
-	for (let i = 0; i < vertexCount; i++) {
-		const vi = i * 3;
-		const bi = i * 4;
-		const vx = positions[vi], vy = positions[vi + 1], vz = positions[vi + 2];
-		let ox = 0, oy = 0, oz = 0, totalWeight = 0;
-
-		for (let j = 0; j < 4; j++) {
-			const rawIdx = boneIndices[bi + j];
-			const boneIdx = boneRemap && rawIdx < boneRemap.length ? boneRemap[rawIdx] : rawIdx;
-			if (boneRemap)
-				remappedIndices[bi + j] = boneIdx;
-
-			const w = boneWeights[bi + j] / 255;
-			if (w === 0)
-				continue;
-			const mo = boneIdx * 16;
-			if (mo + 16 > boneMatrices.length)
-				continue;
-			ox += (boneMatrices[mo] * vx + boneMatrices[mo + 4] * vy + boneMatrices[mo + 8] * vz + boneMatrices[mo + 12]) * w;
-			oy += (boneMatrices[mo + 1] * vx + boneMatrices[mo + 5] * vy + boneMatrices[mo + 9] * vz + boneMatrices[mo + 13]) * w;
-			oz += (boneMatrices[mo + 2] * vx + boneMatrices[mo + 6] * vy + boneMatrices[mo + 10] * vz + boneMatrices[mo + 14]) * w;
-			totalWeight += w;
-		}
-
-		if (totalWeight > 0) {
-			out[vi] = ox / totalWeight;
-			out[vi + 1] = oy / totalWeight;
-			out[vi + 2] = oz / totalWeight;
-		} else {
-			out[vi] = vx;
-			out[vi + 1] = vy;
-			out[vi + 2] = vz;
-		}
-	}
-	return { positions: out, boneIndices: remappedIndices };
-}
-
-function mat4FromTranslation(out, x, y, z) {
-	out.set(IDENTITY_MAT4);
-	out[12] = x; out[13] = y; out[14] = z;
-}
-
-function mat4FromScale(out, x, y, z) {
-	out.set(IDENTITY_MAT4);
-	out[0] = x; out[5] = y; out[10] = z;
-}
-
-function mat4FromQuat(out, x, y, z, w) {
-	const x2 = x + x, y2 = y + y, z2 = z + z;
-	const xx = x * x2, xy = x * y2, xz = x * z2;
-	const yy = y * y2, yz = y * z2, zz = z * z2;
-	const wx = w * x2, wy = w * y2, wz = w * z2;
-
-	out[0] = 1 - (yy + zz); out[1] = xy + wz; out[2] = xz - wy; out[3] = 0;
-	out[4] = xy - wz; out[5] = 1 - (xx + zz); out[6] = yz + wx; out[7] = 0;
-	out[8] = xz + wy; out[9] = yz - wx; out[10] = 1 - (xx + yy); out[11] = 0;
-	out[12] = 0; out[13] = 0; out[14] = 0; out[15] = 1;
-}
-
-function mat4Multiply(out, a, b) {
-	const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3];
-	const a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
-	const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11];
-	const a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
-
-	let b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-	out[0] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
-	out[1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
-	out[2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
-	out[3] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
-
-	b0 = b[4]; b1 = b[5]; b2 = b[6]; b3 = b[7];
-	out[4] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
-	out[5] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
-	out[6] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
-	out[7] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
-
-	b0 = b[8]; b1 = b[9]; b2 = b[10]; b3 = b[11];
-	out[8] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
-	out[9] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
-	out[10] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
-	out[11] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
-
-	b0 = b[12]; b1 = b[13]; b2 = b[14]; b3 = b[15];
-	out[12] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
-	out[13] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
-	out[14] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
-	out[15] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
 }

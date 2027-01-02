@@ -7,6 +7,7 @@ import { baseSizeEditor } from './baseSizeEditor';
 import { characterEditor } from './characterEditor';
 import { figureEditor } from './figureEditor';
 import { nameOnPlateEditor } from './nameOnPlateEditor';
+import { poseEditor } from './poseEditor';
 import { printScaleEditor } from './printScaleEditor';
 import { propEditor } from './propEditor';
 import { remeshEditor } from './remeshEditor';
@@ -77,10 +78,16 @@ function updateBase(base: Solid): void {
   }
 }
 
+const pose = poseEditor(
+  runAction,
+  (pieces) => showPieces(pieces),
+  (texturedCharacter) => textured.showCharacter(texturedCharacter),
+);
 const character = characterEditor(
   runAction,
   (pieces) => showPieces(pieces),
   (texturedCharacter) => textured.showCharacter(texturedCharacter),
+  (nextPose, animations, texturedCharacter) => pose.show(nextPose, animations, texturedCharacter),
 );
 const scaleEditor = printScaleEditor(runAction, (pieces) => showPieces(pieces), (scale) => {
   textured.setPrintScale(scale);
@@ -108,6 +115,7 @@ function showDesignPreview(state: Preview): void {
   textured.setPrintScale(state.printScale);
   textured.setPlacement(state.placement);
   character.show(state.character, state.customizations);
+  pose.show(state.pose, state.animations, state.texturedCharacter);
   scaleEditor.showPrintScale(state.printScale);
   baseEditor.showBaseSize(state.baseSizeId);
   plate.show(state.nameOnPlate);
